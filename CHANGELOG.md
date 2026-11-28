@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.4.39
+
+- Add live activation-mode controls for the original Atom Echo: Wake word,
+  Push-to-talk, and combined mode. Adopt the firmware's setup choice until an
+  explicit bridge preference is saved, and expose only supported controls.
+- Bound streamed recording sizes, intervals and lifetime; prioritize the STT
+  range, prevent capture-only audio from entering verification, cancel stale
+  connection state, and relay trainer data only when its recording completes.
+
+- Publish a Marketplace ZIP package and SHA-256 checksum with each tagged bridge
+  release. Create releases automatically from the matching versioned changelog,
+  validate packages before publishing, and preserve download counters when
+  rerunning a release with unchanged assets.
+
+- Accept negotiated TWA3 wake recordings from Echo/Linux, preserving explicit verification/trainer intervals and early STT alongside existing Atom and ESP32 transports.
+
+- Support shared wake recordings from the native ESP32-S3 satellites: verify
+  the configured STT slice first, then relay the full trainer clip from bounded
+  background chunks over the existing connection. Preserve Atom Echo transport,
+  existing controls, capture lengths and older firmware compatibility.
+
+- Let Dashboard Studio create custom visual looks directly in the draft, such as
+  an "evil orange wizard" palette, rather than referencing an uninstalled HA
+  theme name. Add a small styling task for scoped backgrounds, accents, surfaces,
+  borders, glow and generic fonts, using installed card-mod for richer effects.
+- Preserve layout and controls while styling, carry the look into newly added
+  cards, and preserve later explicit card edits. Keep native colors/backgrounds
+  available without card-mod, and constrain named theme choices to installed ones.
+
 ## 1.4.38
 
 - Rework Dashboard Studio into plan, edit and explain stages using its existing

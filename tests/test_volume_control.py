@@ -110,11 +110,10 @@ class VolumeControlTests(unittest.TestCase):
 
         version = manifest["version"]
         self.assertRegex(version, r"^\d+\.\d+\.\d+$")
-        self.assertTrue(
-            (ROOT / "RELEASE_NOTES.md").read_text().startswith(
-                f"# Tater Satellite {version}\n"
-            )
-        )
+        from scripts.build_release import changelog_section
+
+        # Tagged releases render their notes from the versioned changelog.
+        self.assertTrue(changelog_section((ROOT / "CHANGELOG.md").read_text(), version))
         self.assertIn(f"\n## {version}\n", (ROOT / "CHANGELOG.md").read_text())
 
 

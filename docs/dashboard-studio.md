@@ -59,9 +59,17 @@ Choose an installed **Home Assistant theme**, or let the designer keep the
 current theme or choose one that fits. Studio discovers existing theme names;
 it does not install themes or community cards. It can vary layouts, native card
 colors and icons, section backgrounds and widths, headers, and view backgrounds.
-Full custom typography and card styling depend on the themes already installed.
 The styling is part of the proposed Lovelace configuration and remains after
 you apply it. Saved designs remember their visual direction and theme choice.
+
+You can also describe a custom look, such as "evil orange wizard", "pastel space
+station", or "warm woodland cabin". Studio writes a palette and inline styling
+directly into the draft instead of inventing an HA theme name. Backgrounds and
+native accents work without extra components. When card-mod is already installed,
+Studio can also style card surfaces, text, borders, rounding, glow and generic
+fonts. The look stays with that dashboard or selected section; existing controls
+and layout stay in place unless you ask to change them. Newly added cards inherit
+the look, while later explicit card edits remain intact.
 
 **Layout direction** is separate from the palette. Choose bento, editorial,
 room navigation, control center, or a media wall as a starting point. Choose

@@ -37,6 +37,17 @@ function controls(panel, selectors, collections = {}) {
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
+{
+  const panel = fixture();
+  const atom = { board: 'atom-echo', board_key: 'atom_echo', capabilities: { activation_mode_selection: true } };
+  const fields = panel.settingsSectionsFor(settings.defaults, 'device', atom).flatMap(section => section.fields);
+  assert.deepEqual(fields.find(field => field.key === 'activation_mode').options.map(option => option.value), ['wake_word', 'push_to_talk', 'both']);
+  assert.ok(!fields.some(field => field.key === 'wake_boundary_enabled'));
+  for (const [scope, device] of [['wake', atom], ['voice', atom], ['device', {board: 'voice-pe', capabilities: {}}]]) {
+    const other = panel.settingsSectionsFor(settings.defaults, scope, device).flatMap(section => section.fields);
+    assert.ok(!other.some(field => ['activation_mode', 'wake_boundary_enabled'].includes(field.key)));
+  }
+}
 function deferred() {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });

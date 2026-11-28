@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from aiohttp import ClientError, WSMsgType, web
+from aiohttp import ClientError, ClientTimeout, WSMsgType, web
 from homeassistant.components.assist_pipeline import (
     async_get_pipeline,
     async_get_pipelines,
@@ -82,6 +82,7 @@ from .tater_assistant import MiniTaterRuntime
 from .dashboard_studio import DashboardStudio
 from .settings import (
     DEFAULT_SETTINGS,
+    DEVICE_ACTIVATION_KEYS,
     ECHO_SCREEN_DEFAULTS,
     EQUALIZER_SETTING_KEYS,
     SETTINGS_SCHEMA,
@@ -100,6 +101,7 @@ from .settings import (
     reported_equalizer,
     speaker_defaults_for,
     supports_do_not_disturb,
+    supports_activation_controls,
     supports_screen_text_style,
     wake_family_for,
 )
@@ -145,6 +147,7 @@ _WAKE_SOUND_SETTING_KEYS = {
     "wake_sound_asset_id",
 }
 _SETTINGS_WIRE_GROUPS = (
+    ("activation_mode",),
     (
         "wake_engine",
         "wake_mww_enabled",
@@ -172,6 +175,8 @@ _SETTINGS_WIRE_GROUPS = (
         "nww_patience",
     ),
     (
+        "wake_audio_streaming",
+        "wake_audio_streaming_version",
         "capture_wake_audio",
         "capture_close_misses",
         "close_miss_threshold",
@@ -381,6 +386,8 @@ class SatelliteRuntime:
         self.wake_verifier_rejections = 0
         self.wake_verifier_fail_open = 0
         self.wake_verifier_last: dict[str, Any] = {}
+        self.wake_audio_assembler = None
+        self.wake_capture_relay_running = False
         self.settings_sync_state = "never"
         self.settings_sync_message = "Settings have not been sent in this session."
         self.settings_last_push = 0.0
@@ -1547,6 +1554,27 @@ class TaterSatelliteManager:
                     resolved[key] = value
         return resolved
 
+    def _adopt_reported_device_activation(
+        self, runtime: SatelliteRuntime, status: dict[str, Any]
+    ) -> bool:
+        """Adopt setup choices until the bridge has an explicit preference."""
+        if not supports_activation_controls(runtime.board, runtime.capabilities):
+            return False
+        if status.get("error") or status.get("ok") is False:
+            return False
+        reported = status.get("settings") if isinstance(status.get("settings"), dict) else status
+        overrides = dict(runtime.record.get("overrides") or {})
+        values = {key: reported[key] for key in DEVICE_ACTIVATION_KEYS if key in reported and key not in overrides}
+        if not values:
+            return False
+        patch = normalize_settings(values, partial=True)
+        overrides.update(patch)
+        runtime.record["overrides"] = overrides
+        if self._settings_cache is not None:
+            self._settings_cache.pop(runtime.device_id, None)
+        self.store.async_delay_save(lambda: self.data, 1.0)
+        return True
+
     def _adopt_reported_device_volume(
         self, runtime: SatelliteRuntime, status: dict[str, Any]
     ) -> bool:
@@ -1700,6 +1728,11 @@ class TaterSatelliteManager:
                 + (local_now.minute * 60)
                 + local_now.second
             )
+        # Preserve firmware setup choices through the first handshake.
+        overrides = (runtime.record.get("overrides") or {}) if runtime is not None else {}
+        for key in DEVICE_ACTIVATION_KEYS:
+            if key not in overrides:
+                settings.pop(key, None)
         payload = firmware_payload(
             settings,
             board=board,
@@ -1708,6 +1741,13 @@ class TaterSatelliteManager:
             utc_offset_seconds=_local_utc_offset_seconds(),
         )
         payload["output_channel_mode"] = self.media.output_channel_mode(device_id)
+        if runtime is not None and runtime.capabilities.get("wake_audio_streaming_version") == 1:
+            payload["wake_audio_streaming"] = True
+            # Atom needs its full bounded history tail for phrase STT.
+            payload["wake_verifier_window_ms"] = 1500
+        elif runtime is not None and runtime.capabilities.get("wake_audio_streaming_version") in {2, 3}:
+            payload["wake_audio_streaming"] = True
+            payload["wake_audio_streaming_version"] = runtime.capabilities["wake_audio_streaming_version"]
         return payload
 
     async def async_push_display_clock(self, runtime: SatelliteRuntime) -> bool:
@@ -2857,15 +2897,91 @@ class TaterSatelliteManager:
             return normalize_phrase(trainer.get("last_wake_word"))
         return ""
 
+    async def _async_handle_streamed_wake_audio(
+        self, runtime: SatelliteRuntime, data: bytes, websocket: web.WebSocketResponse,
+    ) -> None:
+        from . import wake_audio_stream
+
+        async def respond(kind: str, result: dict) -> None:
+            try:
+                async with runtime.send_lock:
+                    if runtime.websocket is websocket and not websocket.closed:
+                        await websocket.send_json(envelope(kind, result))
+            except (ConnectionError, RuntimeError):
+                pass
+
+        try:
+            if runtime.websocket is not websocket or websocket.closed:
+                return
+            if bytes(data[:4]) in {b"TWA2", b"TWA3"}:
+                if runtime.capabilities.get("wake_audio_streaming_version") != (3 if data[:4] == b"TWA3" else 2):
+                    raise ValueError("Chunked wake audio was not negotiated")
+                state = getattr(runtime, "wake_audio_assembler", None)
+                if state is None or state[0] is not websocket:
+                    state = runtime.wake_audio_assembler = (websocket, wake_audio_stream.ChunkAssembler())
+                events = state[1].feed(data)
+                if events.get("verify"):
+                    await self._async_handle_wake_verifier_packet(runtime, events["verify"], websocket,
+                        _mode_override="enforce" if events["verify"][6] & 1 else "observe")
+                packet = events.get("capture")
+                if packet is None:
+                    return
+            else:
+                packet = wake_audio_stream.parse_packet(data)
+        except ValueError as exc:
+            request_id = int.from_bytes(data[8:12], "little") if len(data) >= 12 else 0
+            if getattr(exc, "verification_failed", True):
+                await respond("wake.verify.result", {"request_id": request_id, "accepted": True,
+                    "available": False, "reason": "invalid_stream_fail_open"})
+            await respond("wake.capture.result", {"request_id": request_id, "ok": False, "reason": str(exc)})
+            return
+
+        async def upload() -> None:
+            claimed = (runtime.websocket is websocket and not websocket.closed
+                       and runtime.capabilities.get("wake_audio_streaming_version") == packet.get("streaming_version", 1)
+                       and not getattr(runtime, "wake_capture_relay_running", False))
+            result = {"request_id": packet["request_id"], "ok": False, "reason": "capture relay unavailable or busy"}
+            if claimed:
+                runtime.wake_capture_relay_running = True
+                try:
+                    from urllib.parse import urlsplit
+                    settings = runtime.effective_settings()
+                    target, headers, pcm = wake_audio_stream.capture_request(packet, text(settings.get("trainer_app_url")),
+                        source_device=text(runtime.record.get("name")) or runtime.device_id,
+                        fallback_host=urlsplit(runtime.server_base_url or self.public_base_url()).hostname or "127.0.0.1")
+                    session = async_get_clientsession(self.hass)
+                    async with session.post(target, data=pcm, headers=headers, timeout=ClientTimeout(total=10, connect=2)) as response:
+                        response.raise_for_status()
+                    result.update(ok=True, reason="uploaded")
+                except Exception as exc:  # noqa: BLE001
+                    result["reason"] = f"trainer upload failed: {type(exc).__name__}"
+                finally:
+                    runtime.wake_capture_relay_running = False
+            await respond("wake.capture.result", result)
+            _LOGGER.info("Streamed wake capture device=%s event=%s samples=%s ok=%s reason=%s",
+                runtime.device_id, packet["capture_event"], packet["sample_count"], result["ok"], result["reason"])
+
+        tasks = []
+        if packet["verify"]:
+            tasks.append(self._async_handle_wake_verifier_packet(runtime, wake_audio_stream.verifier_packet(packet), websocket,
+                _mode_override="enforce" if packet["enforce"] else "observe"))
+        if packet["capture_event"]:
+            tasks.append(upload())
+        await asyncio.gather(*tasks)
+
     async def _async_handle_wake_verifier_packet(
         self,
         runtime: SatelliteRuntime,
         data: bytes,
         websocket: web.WebSocketResponse,
+        _mode_override: str | None = None,
     ) -> None:
         """Verify one pre-wake audio clip without blocking the socket reader."""
+        if bytes(data[:4]) in {b"TWA1", b"TWA2", b"TWA3"}:
+            await self._async_handle_streamed_wake_audio(runtime, data, websocket)
+            return
         settings = runtime.effective_settings()
-        mode = text(settings.get("wake_verifier_mode")).lower()
+        mode = _mode_override or text(settings.get("wake_verifier_mode")).lower()
         phrase = self.wake_verifier_phrase(runtime)
         if mode not in {"observe", "enforce"}:
             result = unavailable_result(
@@ -3043,12 +3159,17 @@ class TaterSatelliteManager:
                 )
                 return
         if kind == "status":
+            assembly = getattr(runtime, "wake_audio_assembler", None)
+            if assembly is not None:
+                assembly[1].expire()
             runtime.last_status = payload
+            self._adopt_reported_device_activation(runtime, payload)
             runtime.note_settings_status()
             self._adopt_reported_device_volume(runtime, payload)
             runtime.notify()
             return
         if kind == "settings.changed":
+            self._adopt_reported_device_activation(runtime, payload)
             reported = (
                 payload.get("settings")
                 if isinstance(payload.get("settings"), dict)
@@ -3287,6 +3408,7 @@ class TaterSatelliteManager:
                 with contextlib.suppress(Exception):
                     await old_socket.close(code=1012, message=b"Replaced by reconnect")
             runtime.websocket = websocket
+            runtime.wake_audio_assembler = None
             runtime.connected = True
             runtime.connection_generation += 1
             runtime.last_status = {}
@@ -3448,6 +3570,7 @@ class TaterSatelliteManager:
                             {"abort": True}
                         )
                 runtime.websocket = None
+                runtime.wake_audio_assembler = None
                 runtime.connected = False
                 await self.sat_chat.async_handle_disconnect(runtime)
                 await self.display_panels.async_handle_disconnect(runtime)

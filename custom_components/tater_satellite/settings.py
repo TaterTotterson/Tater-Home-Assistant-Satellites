@@ -14,6 +14,7 @@ EQ_PRESETS = {
 }
 
 DEFAULT_SETTINGS: dict[str, Any] = {
+    "activation_mode": "both",
     "wake_engine": "micro_wake_word",
     "wake_detector_mode": "mww_oww",
     "wake_mww_enabled": True,
@@ -143,6 +144,7 @@ ECHO_SCREEN_DEFAULTS: dict[str, Any] = {
 }
 
 FIRMWARE_SETTING_KEYS = {
+    "activation_mode",
     "wake_engine",
     "wake_mww_enabled",
     "wake_oww_enabled",
@@ -444,6 +446,25 @@ WAKE_SENSITIVITY_ADJUSTMENTS = {
 }
 
 SETTINGS_SCHEMA: list[dict[str, Any]] = [
+    {
+        "section": "activation",
+        "title": "Voice Activation",
+        "description": "The matching boundary model is used automatically when included in the wake bundle.",
+        "scopes": ["device"],
+        "required_capability": "activation_mode_selection",
+        "capability_fallback_boards": ["atom_echo", "m5stack_atom_echo", "atomecho"],
+        "fields": [
+            {
+                "key": "activation_mode", "label": "Activation mode", "type": "select",
+                "options": [
+                    {"value": "wake_word", "label": "Wake word"},
+                    {"value": "push_to_talk", "label": "Push-to-talk"},
+                    {"value": "both", "label": "Wake word and push-to-talk"},
+                ],
+                "description": "Hold the button to speak, then release to send. Changes apply live.",
+            },
+        ],
+    },
     {
         "section": "wake",
         "title": "Wake Word",
@@ -1289,6 +1310,7 @@ SETTINGS_SCHEMA: list[dict[str, Any]] = [
 ]
 
 _ALLOWED = {
+    "activation_mode": {"wake_word", "push_to_talk", "both"},
     "eq_preset": {*EQ_PRESETS, "manual"},
     "wake_engine": {"micro_wake_word", "button", "off"},
     "wake_detector_mode": WAKE_DETECTOR_MODES,
@@ -1544,6 +1566,17 @@ def speaker_defaults_for(board: Any) -> dict[str, Any]:
     for separator in ("_", "-", " "):
         token = token.replace(separator, "")
     return dict(LARGE_SPEAKER_DEFAULTS) if token in _LARGE_SPEAKER_BOARDS else {}
+
+
+DEVICE_ACTIVATION_KEYS = {"activation_mode"}
+
+
+def supports_activation_controls(board: Any = "", capabilities: dict[str, Any] | None = None) -> bool:
+    """Only offer activation controls to firmware that implements them."""
+    token = str(board or "").strip().lower().replace("_", "-")
+    return (capabilities or {}).get("activation_mode_selection") is True or token in {
+        "atom-echo", "m5stack-atom-echo", "atomecho",
+    }
 
 
 def supports_output_chain(capabilities: dict[str, Any] | None = None) -> bool:
@@ -1863,6 +1896,9 @@ def firmware_payload(
     payload = {
         key: value for key, value in normalized.items() if key in FIRMWARE_SETTING_KEYS
     }
+    for key in DEVICE_ACTIVATION_KEYS:
+        if not supports_activation_controls(board, capabilities) or key not in settings:
+            payload.pop(key, None)
     screen_keys = (
         "screen_brightness",
         "screen_auto_brightness_enabled",

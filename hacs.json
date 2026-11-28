@@ -1,4 +1,6 @@
 {
   "name": "Tater Native Satellites",
+  "zip_release": true,
+  "filename": "tater_satellite.zip",
   "homeassistant": "2026.6.0"
 }

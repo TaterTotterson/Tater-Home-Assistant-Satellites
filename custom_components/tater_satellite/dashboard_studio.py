@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from .dashboard_provider import DashboardProvider, DESIGN_TIMEOUT_SECONDS
 from .dashboard_workflow import DashboardWorkflow
+from .dashboard_style import STYLE_KEY
 from .dashboard_design import (
     LAYOUTS,
     composition_signature,
@@ -1032,6 +1033,8 @@ class DashboardStudio:
             raise ValueError("Configure the model and API connection in Studio settings first.")
         inventory = self.inventory()
         working_draft = scoped_config(row["draft"], focus)
+        if focus is not None and STYLE_KEY in row["draft"]:
+            working_draft[STYLE_KEY] = deepcopy(row["draft"][STYLE_KEY])
         layout = row.get("layout", "auto") if layout is None else layout
         visual_style = row.get("visual_style", "auto") if visual_style is None else visual_style
         allow_custom = row.get("allow_custom", True) if allow_custom is None else allow_custom

@@ -1,0 +1,101 @@
+name: Release bridge
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to publish or resume
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bridge-release-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+
+jobs:
+  package:
+    name: Validate and package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Test release packaging and publishing
+        run: python -m unittest discover -s tests -p 'test_release_*.py' -v
+
+      - name: Build package and versioned release notes
+        run: >-
+          python -m scripts.build_release
+          --tag "$RELEASE_TAG"
+          --repository "$GITHUB_REPOSITORY"
+          --output "$RUNNER_TEMP/bridge-release"
+
+      - name: Validate Marketplace packaging
+        uses: hacs/action@main
+        with:
+          category: integration
+          comment: "false"
+
+      - name: Validate Home Assistant integration
+        uses: home-assistant/actions/hassfest@master
+
+      - name: Upload prepared release
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-release-${{ env.RELEASE_TAG }}
+          path: ${{ runner.temp }}/bridge-release/*
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    name: Publish release and download package
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out release tooling
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Download prepared release
+        uses: actions/download-artifact@v4
+        with:
+          name: bridge-release-${{ env.RELEASE_TAG }}
+          path: ${{ runner.temp }}/bridge-release
+
+      - name: Publish release without replacing existing downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python -m scripts.publish_release
+          --repository "$GITHUB_REPOSITORY"
+          --tag "$RELEASE_TAG"
+          --directory "$RUNNER_TEMP/bridge-release"

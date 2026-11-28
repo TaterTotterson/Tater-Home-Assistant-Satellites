@@ -27,6 +27,7 @@ from .settings import (
     supports_screen_clock_format,
     supports_screen_power_management,
     supports_output_chain,
+    supports_activation_controls,
 )
 
 PREFERRED_PIPELINE = "preferred"
@@ -48,6 +49,9 @@ def _option_values(rows) -> tuple[str, ...]:
 
 
 DEFINITIONS = (
+    SelectDefinition(
+        "activation_mode", "Voice activation", ("wake_word", "push_to_talk", "both"), "mdi:microphone-message"
+    ),
     SelectDefinition(
         "eq_preset", "Sound preset", ("flat", "warm", "voice", "manual"), "mdi:equalizer"
     ),
@@ -152,6 +156,10 @@ async def async_setup_entry(
                 for definition in DEFINITIONS
                 if (
                     (
+                        definition.key != "activation_mode"
+                        or supports_activation_controls(runtime.board, runtime.capabilities)
+                    )
+                    and (
                         definition.key != "screen_clock_format"
                         or supports_screen_clock_format(
                             runtime.board, runtime.capabilities

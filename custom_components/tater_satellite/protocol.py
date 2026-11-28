@@ -77,7 +77,7 @@ def message_payload(message: dict[str, Any]) -> dict[str, Any]:
 
 def is_wake_verifier_packet(data: bytes) -> bool:
     """Return whether a binary frame is a Tater wake-verifier packet."""
-    return len(data) >= WAKE_VERIFY_HEADER.size and data[:4] == WAKE_VERIFY_MAGIC
+    return len(data) >= WAKE_VERIFY_HEADER.size and bytes(data[:4]) in {WAKE_VERIFY_MAGIC, b"TWA1", b"TWA2", b"TWA3"}
 
 
 def parse_wake_verifier_packet(data: bytes) -> dict[str, Any]:

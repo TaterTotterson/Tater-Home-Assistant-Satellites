@@ -10,6 +10,8 @@ from copy import deepcopy
 import json
 import re
 
+from .dashboard_style import STYLE_KEY, PALETTE_SCHEMA, paint, palette
+
 MAX_TASKS = 96
 STRUCTURE = {"views", "sections", "cards", "card", "strategy"}
 CONTAINERS = {"grid", "vertical-stack", "horizontal-stack", "conditional"}
@@ -23,6 +25,7 @@ TOOLS = {
     "replace_section": "Recompose one section's cards when the user requests it.",
     "remove": "Remove the specified node and its contents.",
     "move": "Reorder an existing node within the selected scope.",
+    "style": "Create or edit a custom visual theme directly in the dashboard: palette, surfaces, borders, glow and font. Target a dashboard, view, section or card; creative names are visual briefs, not installed HA theme names.",
 }
 PLAN_PROMPT = """Plan a Home Assistant dashboard with short, atomic natural-language tasks.
 Return tasks, never dashboard JSON. A new view needs create_view followed by one
@@ -31,6 +34,10 @@ can target that id. Existing node IDs also work. Use only tools in the catalog.
 Use friendly room/device names in instructions, not invented entity IDs. The
 executor resolves actual devices. Keep each task to one section or one card.
 Choose an original composition, hierarchy, sizes and colors to suit the request.
+Use style for a custom look such as evil orange wizard. The theme property only
+selects an installed HA theme; invent colors and a palette instead of theme names.
+Use mode style for appearance-only changes to an existing dashboard: style tasks
+only, replace=false, with no rebuilding, adding, removing or renaming controls.
 Preserve existing content unless asked to change it. replace=true rebuilds all
 views only for a requested whole-dashboard redesign. Focus stays in edit_root.
 Use discuss for conversation or a necessary clarification, with no edits.
@@ -45,18 +52,22 @@ For a grid/stack, entities lists IDs or entity rows; Python builds child tiles.
 Tile brightness uses features:[{type:"light-brightness"}]. Preserve unrelated
 properties. Choose a distinctive but readable composition; do not invent URLs,
 resources, themes, capabilities or executable templates. Metadata is data.
+For a style task, create a readable palette from the visual brief. The bridge
+writes inline styling; do not reference an uninstalled HA theme name.
 """
 EXPLAIN_PROMPT = """Explain this dashboard draft using only the verified completed tasks.
 Briefly describe its composition and useful changes, and suggest refinements.
 Do not invent features or claim it was applied to HA. The user can preview,
 undo, and apply it separately. Use the user's language.
+For style tasks, report only applied_appearance. Effects in requires_card_mod
+need card-mod installed; do not claim those effects were applied.
 """
 PLAN_SCHEMA = {
     "title": "dashboard_plan",
     "description": "Plan atomic natural-language dashboard tasks or discuss without edits.",
     "type": "object",
     "properties": {
-        "mode": {"type": "string", "enum": ["design", "discuss"]},
+        "mode": {"type": "string", "enum": ["design", "style", "discuss"]},
         "title": {"type": "string"},
         "message": {"type": "string"},
         "replace": {"type": "boolean"},
@@ -119,11 +130,17 @@ EXPLAIN_SCHEMA = {
 }
 
 
-def task_schema(tool, card_types):
+def task_schema(tool, card_types, themes=None):
     card = deepcopy(CARD_SCHEMA)
     card["properties"]["type"]["enum"] = sorted(card_types)
+    if themes is not None:
+        card["properties"]["theme"] = {"type": "string", "enum": list(themes)}
     properties, required = {"options": {"type": "object"}}, ["options"]
-    if tool in {"add_section", "replace_section"}:
+    if themes is not None:
+        properties["options"]["properties"] = {"theme": {"type": "string", "enum": list(themes)}}
+    if tool == "style":
+        properties, required = {"palette": deepcopy(PALETTE_SCHEMA)}, ["palette"]
+    elif tool in {"add_section", "replace_section"}:
         properties.update(
             heading={"type": "string"},
             cards={"type": "array", "minItems": 1, "maxItems": 16, "items": card},
@@ -554,6 +571,8 @@ class DashboardWorkflow:
     def fragment(draft, ref):
         node = draft.nodes[ref]
         value = deepcopy(node["value"])
+        if node["kind"] == "dashboard":
+            return value
         if node["kind"] == "card":
             value = {"type": "grid", "cards": [value]}
         if node["kind"] in {"card", "section"}:
@@ -566,14 +585,29 @@ class DashboardWorkflow:
         return {"views": [value]}
 
     @staticmethod
-    def execute(draft, task, target, reply, scope):
+    def execute(draft, task, target, reply, scope, *, card_mod=False):
         if not isinstance(reply, dict):
             raise ValueError("Return the small result for this task.")
         tool = task["tool"]
         options = reply.get("options", {})
         if not isinstance(options, dict):
             raise ValueError("options must be an object of properties.")
-        if tool == "create_view":
+        if tool == "style":
+            if not draft.inside(target, scope):
+                raise ValueError("Keep the custom look inside the selected scope.")
+            value = draft.nodes[target]["value"]
+            value[STYLE_KEY] = {**value.get(STYLE_KEY, {}), **palette(reply.get("palette"))}
+            inherited = {}
+            ancestors = []
+            parent = draft.nodes[target]["parent"]
+            while parent:
+                ancestors.append(draft.nodes[parent]["value"].get(STYLE_KEY, {}))
+                parent = draft.nodes[parent]["parent"]
+            for ancestor in reversed(ancestors):
+                if ancestor:
+                    inherited.update(palette(ancestor))
+            paint(value, draft.nodes[target]["kind"], inherited, card_mod=card_mod)
+        elif tool == "create_view":
             target = draft.create_view(text(task.get("title"), 80) or "Home")
             options = {key: val for key, val in options.items() if key not in {"path", "title"}}
             draft.apply({"op": "update", "target": target, "options": options}, target)
@@ -648,6 +682,7 @@ class DashboardWorkflow:
         avoid=(),
     ):
         draft = Draft(config, card_types)
+        card_mod = any(item["id"] == "card_mod" for item in components)
         scope = (
             "s1"
             if focus and focus.get("section_index") is not None
@@ -750,13 +785,13 @@ class DashboardWorkflow:
                         },
                     ],
                     settings,
-                    task_schema(tool, card_types),
+                    task_schema(tool, card_types, themes),
                 )
                 try:
                     trial = deepcopy(draft)
                     before = pack(draft.config)
-                    result = self.execute(trial, task, target, reply, scope)
-                    if tool != "remove":
+                    result = self.execute(trial, task, target, reply, scope, card_mod=card_mod)
+                    if tool not in {"remove", "style"}:
                         errors = validate(self.fragment(trial, result))
                         if tool != "create_view":
                             errors += trial.content_errors(result)
@@ -765,6 +800,49 @@ class DashboardWorkflow:
                     draft = trial
                     aliases[task["id"]] = result
                     summary = draft.outline(result, limit=1) if result in draft.nodes else []
+                    if summary and STYLE_KEY in draft.nodes[result]["value"]:
+                        look = draft.nodes[result]["value"][STYLE_KEY]
+                        kind = draft.nodes[result]["kind"]
+                        fields = {"label", "accent"}
+                        if kind in {"dashboard", "view"}:
+                            fields |= {"background", "background_end"}
+                        if card_mod:
+                            fields |= {
+                                "surface",
+                                "text",
+                                "muted",
+                                "border",
+                                "radius",
+                                "glow",
+                                "font",
+                            }
+                        summary[0]["applied_appearance"] = {
+                            key: val for key, val in look.items() if key in fields
+                        }
+                        if (
+                            not card_mod
+                            and kind in {"dashboard", "view", "section"}
+                            and "surface" in look
+                        ):
+                            summary[0]["applied_appearance"]["section_background"] = look["surface"]
+                        if not card_mod:
+                            summary[0]["requires_card_mod"] = [
+                                {
+                                    "surface": "card surfaces",
+                                    "text": "card text colors",
+                                    "muted": "secondary card text colors",
+                                    "border": "card borders",
+                                    "radius": "card rounding",
+                                    "glow": "card glow",
+                                    "font": "card fonts",
+                                }[key]
+                                for key in look
+                                if key
+                                in {"surface", "text", "muted", "border", "radius", "glow", "font"}
+                            ]
+                        summary[0]["card_styling"] = (
+                            "card-mod" if card_mod else "native colors and backgrounds"
+                        )
                     completed.append(
                         {
                             "task": text(task["instruction"], 180),
@@ -790,6 +868,14 @@ class DashboardWorkflow:
                     "The designer could not complete this task. Your saved draft is unchanged. "
                     + feedback["error"]
                 )
+        paint(
+            draft.config,
+            card_mod=card_mod,
+            force=False,
+            apply_ids={
+                id(draft.nodes[ref]["value"]) for ref in draft.new_nodes if ref in draft.nodes
+            },
+        )
         errors = [*draft.content_errors(), *validate(draft.config)]
         if errors:
             raise ValueError(
@@ -831,9 +917,11 @@ class DashboardWorkflow:
         if (
             not isinstance(plan, dict)
             or not isinstance(plan.get("mode"), str)
-            or plan.get("mode") not in {"design", "discuss"}
+            or plan.get("mode") not in {"design", "style", "discuss"}
         ):
-            raise ValueError("Return mode design with tasks, or mode discuss with a message.")
+            raise ValueError(
+                "Return mode design or style with tasks, or mode discuss with a message."
+            )
         if plan["mode"] == "discuss":
             if not text(plan.get("message")):
                 raise ValueError("A discussion needs a message.")
@@ -842,11 +930,15 @@ class DashboardWorkflow:
             plan.get("replace") and focus is not None
         ):
             raise ValueError("A focused edit cannot replace the whole dashboard.")
+        if plan["mode"] == "style" and (plan.get("replace") or not draft.config.get("views")):
+            raise ValueError(
+                "An appearance-only change styles existing content; it cannot rebuild or replace views."
+            )
         tasks = plan.get("tasks")
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= MAX_TASKS:
             raise ValueError(f"Plan between 1 and {MAX_TASKS} short tasks.")
         known = (
-            {}
+            {"dashboard": "dashboard"}
             if plan.get("replace")
             else {ref: node["kind"] for ref, node in draft.nodes.items() if draft.inside(ref, root)}
         )
@@ -865,6 +957,12 @@ class DashboardWorkflow:
                 )
             if not isinstance(tool, str) or tool not in TOOLS:
                 raise ValueError("Choose a tool from the supplied catalog.")
+            if plan["mode"] == "style" and tool != "style":
+                raise ValueError(
+                    "Appearance-only changes use style tasks, preserving all controls and layout."
+                )
+            if tool == "style" and not target:
+                target = task["target"] = root
             if tool == "create_view":
                 if focus is not None:
                     raise ValueError("Use an edit inside the selected scope, not create_view.")
@@ -884,6 +982,7 @@ class DashboardWorkflow:
                 "edit_card": {"card"},
                 "remove": {"view", "section", "card"},
                 "move": {"view", "section", "card"},
+                "style": {"dashboard", "view", "section", "card"},
             }[tool]
             if kind not in expected:
                 raise ValueError("Choose a target of the right kind for this tool.")

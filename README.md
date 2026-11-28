@@ -137,6 +137,28 @@ Everything is managed from **Tater Satellites** in the sidebar:
 For Bluetooth, wake-word training, calls, and other options, see the
 [user guide](docs/user-guide.md).
 
+On an original M5Stack Atom Echo, the device's **Voice Activation** settings
+offer **Wake word**, **Push-to-talk**, and **Wake word and push-to-talk**. Hold
+the button to speak and release it to send. The same controls are available as
+a Home Assistant select. Setup choices are preserved until you save a
+controller preference. Wake bundles automatically use their matching boundary
+model when included; bundles without one use wake detection alone. There is
+no separate boundary switch.
+
+Updated Atom Echo firmware supports the existing wake capture, close-miss
+capture, and STT wake verification controls. The bridge forwards the Atom's
+streamed PCM clips to the configured trainer and checks wakes with its existing
+STT provider. Clips are limited to 1.5 seconds on this board; verification
+always uses the full 1.5 seconds to preserve the phrase. These features stay disabled when connected to an older controller that
+does not negotiate streamed wake audio.
+
+Voice PE, Satellite1, ReSpeaker XVF3800 and S3 Box firmware with wake-audio
+transport version 2 reuses one recording for both verification and training.
+The configured STT window arrives first; full trainer recordings keep up to
+three seconds and transfer over the same connection during idle time. Live
+voice and playback take priority, and a slow trainer does not block another
+STT check. Existing controls, audio features and legacy firmware remain supported.
+
 ## Updates and recovery
 
 Update the integration from **Settings → Updates** (or HACS on older versions),
@@ -151,7 +173,7 @@ for hardware-specific steps.
 ## More help
 
 - [User guide](docs/user-guide.md) — detailed setup and feature instructions
-- [Release notes](RELEASE_NOTES.md) and [changelog](CHANGELOG.md)
+- [Release notes](https://github.com/TaterTotterson/Tater-Home-Assistant-Satellites/releases/latest) and [changelog](CHANGELOG.md)
 - [Report a problem](https://github.com/TaterTotterson/Tater-Home-Assistant-Satellites/issues)
 
 ## Related projects
@@ -165,3 +187,11 @@ for hardware-specific steps.
 
 Licensed under [GNU AGPL v3](LICENSE). The name and logo are covered by the
 [Tater Trademark Policy](TRADEMARKS.md).
+
+Echo and Linux satellites can negotiate wake audio streaming version 3 (`TWA3`).
+Its explicit verification and trainer offsets preserve the original wake clip
+inside a longer recording, including delayed model agreement. The controller
+runs STT when that selected range arrives, then relays the trainer interval
+only after the idle-only END. Atom/TWA1, native ESP32-S3/TWA2, and legacy TWV1
+remain supported. Existing AEC, Sendspin and command boundary behavior stays
+on the satellite; no new setup toggle is needed for timestamp anchoring.

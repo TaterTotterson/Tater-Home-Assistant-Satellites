@@ -358,6 +358,48 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             )
         self.designer.run.assert_not_awaited()
 
+    async def test_focused_addition_inherits_a_palette_declared_on_the_whole_dashboard(self):
+        from test_dashboard_workflow import workflow
+        from test_dashboard_style import style, EVIL
+
+        row = await self.design()
+        stored = self.studio._store()[row["id"]]
+        stored["draft"][style.STYLE_KEY] = deepcopy(EVIL)
+        style.paint(stored["draft"], card_mod=True)
+        self.gateway.components = AsyncMock(
+            return_value=[
+                {"id": "card_mod", "label": "card-mod", "types": [], "guidance": "Static CSS only"}
+            ]
+        )
+        self.studio.workflow = workflow.DashboardWorkflow(self.studio.provider)
+        self.studio.provider.design = AsyncMock(
+            side_effect=[
+                {
+                    "mode": "design",
+                    "tasks": [
+                        {
+                            "id": "temperature",
+                            "tool": "add_card",
+                            "target": "s1",
+                            "instruction": "Add the office temperature.",
+                        }
+                    ],
+                },
+                {"card": {"type": "tile", "entity": "sensor.office_temperature"}},
+                {"message": "Added the temperature."},
+            ]
+        )
+        updated = await self.studio.chat(
+            USER,
+            row["id"],
+            row["revision"],
+            "Add temperature",
+            focus={"view_index": 0, "section_index": 0},
+        )
+        added = updated["config"]["views"][0]["sections"][0]["cards"][-1]
+        self.assertEqual(updated["config"][style.STYLE_KEY], EVIL)
+        self.assertIn("#ff7a18", added["card_mod"]["style"])
+
     async def test_design_timeout_has_a_clear_error_and_keeps_the_saved_draft(self):
         row = await self.studio.open(USER)
         self.designer.run.side_effect = TimeoutError()

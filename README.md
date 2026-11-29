@@ -10,6 +10,9 @@
   <a href="LICENSE">
     <img alt="License: GNU AGPL v3" src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" />
   </a>
+  <a href="https://taterwakewords.com/">
+    <img alt="Tater Wake Words: browse or request a wake word" src="https://img.shields.io/badge/Tater%20Wake%20Words-Browse%20and%20Request-F28C28?style=for-the-badge&amp;logo=googlechrome&amp;logoColor=white" />
+  </a>
 </p>
 
 # Tater Home Assistant Satellites

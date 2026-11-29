@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.41
+
+- Keep Mini-Tater listening through a pause after the wake word by excluding
+  the firmware's 80 ms boundary safety margin from command VAD. Preserve all
+  command audio for STT and the existing end-of-speech delay. Apply the guard
+  once per marked wake; keep legacy, follow-up and Home Assistant Assist audio
+  streams unchanged.
+- Add a quick link to [Tater Wake Words](https://taterwakewords.com/) for browsing
+  or requesting wake words. No satellite firmware update is required for this
+  Mini-Tater controller fix.
+
 ## 1.4.40
 
 - Restore opt-in continuous Bluetooth advertisement scanning, off by default,

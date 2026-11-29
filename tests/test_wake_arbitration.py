@@ -243,6 +243,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.arbiter = arbitration.WakeArbitrator()
         self.tasks = []
         self.calls = []
+        self.vad_calls = []
         self.settings = {
             **arbitration.DEFAULT_SETTINGS,
             "window_ms": 100,
@@ -267,6 +268,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             _PLAYBACK_COMMAND_SETTLE_SECONDS=0,
             _ARBITRATION_BUFFER_BYTES=256 * 1024,
             PipelineStage=SimpleNamespace(STT="stt", TTS="tts"),
+            WakeCommandVadGuard=audio.WakeCommandVadGuard,
         )
 
     async def asyncTearDown(self):
@@ -316,6 +318,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         entity._arbitration_audio = bytearray()
         entity._arbitration_buffer_full = False
         entity._wake_preroll_gate = audio.WakePrerollGate()
+        entity._wake_command_vad_guard = audio.WakeCommandVadGuard()
         entity._pipeline_event_lock = asyncio.Lock()
         entity._conversation_display = SimpleNamespace(
             pipeline_event=lambda *args: None
@@ -329,14 +332,63 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 "RUN_END", {}, entity._wake_candidate
             )
 
-        async def mini_pipeline(runtime, stream, audio_format, conversation_id, emit):
-            chunks = [chunk async for chunk in stream]
+        async def mini_pipeline(runtime, stream, audio_format, conversation_id, emit, *, vad_guard=None):
+            chunks, vad_chunks = [], []
+            async for chunk in stream:
+                chunks.append(chunk)
+                vad_chunks.append(vad_guard.vad_audio(chunk))
             self.calls.append((mode, name, chunks, conversation_id))
+            self.vad_calls.append((vad_guard, b"".join(vad_chunks)))
             await emit("RUN_END", {})
 
         entity.async_accept_pipeline_from_satellite = ha_pipeline
         entity.manager.tater_assistant.async_run_voice = mini_pipeline
         return entity
+
+    async def test_marked_guard_survives_normal_stop_and_is_fresh_for_each_run(self):
+        entity = self.entity("one", "tater")
+        source = pcm(1, 1280) + pcm(2, 1600)
+        for _ in range(2):
+            await entity.async_device_voice_start({
+                "wake_word": "hey_tater", "wake_preroll_boundary": 1,
+            })
+            task = entity._bridge_task
+            entity.device_audio(pcm(3))
+            self.assertTrue(entity.device_audio_boundary({"kind": "wake_preroll_end", "version": 1}))
+            entity.device_audio(source)
+            # Finish before the arbitration window expires and STT consumes
+            # its buffered prefix. The per-run VAD guard must remain armed.
+            await entity.async_device_voice_stop({})
+            await task
+            self.assertEqual(b"".join(self.calls[-1][2]), source)
+            self.assertEqual(self.vad_calls[-1][1], pcm(2, 1600))
+        self.assertIsNot(self.vad_calls[0][0], self.vad_calls[1][0])
+
+    async def test_duplicate_marker_cannot_rearm_guard_during_streaming(self):
+        self.settings["enabled"] = False
+        entity = self.entity("one", "tater")
+        await entity.async_device_voice_start({"wake_preroll_boundary": 1})
+        task = entity._bridge_task
+        self.assertTrue(entity.device_audio_boundary({"kind": "wake_preroll_end", "version": 1}))
+        entity.device_audio(pcm(1, 320))  # Consume 20 ms of the guard.
+        await asyncio.sleep(0)
+        self.assertFalse(entity.device_audio_boundary({"kind": "wake_preroll_end", "version": 1}))
+        entity.device_audio(pcm(1, 960) + pcm(2, 1600))
+        await entity.async_device_voice_stop({})
+        await task
+        self.assertEqual(self.vad_calls[-1][1], pcm(2, 1600))
+
+    async def test_legacy_and_missing_marker_fallback_leave_vad_audio_intact(self):
+        entity = self.entity("one", "tater")
+        for version in (0, 1):
+            await entity.async_device_voice_start({"wake_preroll_boundary": version})
+            task = entity._bridge_task
+            source = pcm(1) + pcm(2)
+            entity.device_audio(source)
+            await entity.async_device_voice_stop({})
+            await task
+            self.assertEqual(b"".join(self.calls[-1][2]), source)
+            self.assertEqual(self.vad_calls[-1][1], source)
 
     async def test_ack_is_immediate_both_modes_keep_first_words_only_winner_runs(self):
         for mode in ("home_assistant", "tater"):

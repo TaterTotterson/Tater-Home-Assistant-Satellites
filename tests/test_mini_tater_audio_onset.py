@@ -24,11 +24,85 @@ class AudioOnsetTests(unittest.IsolatedAsyncioTestCase):
         for chunk in chunks:
             yield chunk
 
-    async def capture(self, chunks, backend):
+    async def capture(self, chunks, backend, guard=None):
         with patch.object(tater, "_create_vad_backend", return_value=backend):
             return [chunk async for chunk in self.runtime._voice_activity_stream(
                 self.stream(chunks), {"rate": 16000, "width": 2, "channels": 1}, "default", self.emit,
+                guard,
             )]
+
+    @staticmethod
+    def pcm(milliseconds, sample=0):
+        return sample.to_bytes(2, "little") * (16 * milliseconds)
+
+    @staticmethod
+    def scored_vad():
+        return SimpleNamespace(process=lambda data: 0.9 if any(data) else 0.0)
+
+    async def test_residual_wake_speech_reproduces_early_stop_without_guard(self):
+        source = self.pcm(80, 1) + self.pcm(2000) + self.pcm(240, 2) + self.pcm(1600)
+        chunks = [source[offset:offset + 640] for offset in range(0, len(source), 640)]
+        captured = b"".join(await self.capture(chunks, self.scored_vad()))
+        self.assertLess(len(captured), len(self.pcm(2080)))
+        self.assertEqual([name for name, _ in self.events], ["STT_VAD_START", "STT_VAD_END"])
+
+    async def test_two_second_paused_wake_keeps_full_command_and_normal_end_delay(self):
+        for packet_ms in (20, 80, 160):
+            with self.subTest(packet_ms=packet_ms):
+                self.events.clear()
+                prefix = self.pcm(80, 1) + self.pcm(2000)
+                command = self.pcm(240, 2)
+                source = prefix + command + self.pcm(1600)
+                packet_bytes = 32 * packet_ms
+                chunks = [source[offset:offset + packet_bytes] for offset in range(0, len(source), packet_bytes)]
+                guard = tater.WakeCommandVadGuard()
+                guard.arm()
+                captured = b"".join(await self.capture(chunks, self.scored_vad(), guard))
+                self.assertTrue(captured.startswith(prefix + command))
+                self.assertEqual(captured, source[:len(captured)])
+                trailing_ms = (len(captured) - len(prefix + command)) / 32
+                self.assertGreaterEqual(trailing_ms, 780)
+                self.assertLess(trailing_ms, 780 + 2 * packet_ms)
+                self.assertEqual([name for name, _ in self.events], ["STT_VAD_START", "STT_VAD_END"])
+
+    async def test_immediate_and_short_commands_reach_stt_byte_for_byte(self):
+        for command_ms in (240, 1000):
+            with self.subTest(command_ms=command_ms):
+                self.events.clear()
+                # Command speech may overlap the entire guarded region. Only
+                # VAD skips it; the streaming transcriber still gets each byte.
+                command = self.pcm(command_ms, 2)
+                source = command + self.pcm(1600)
+                chunks = [source[offset:offset + 640] for offset in range(0, len(source), 640)]
+                guard = tater.WakeCommandVadGuard()
+                guard.arm()
+                captured = b"".join(await self.capture(chunks, self.scored_vad(), guard))
+                self.assertTrue(captured.startswith(command))
+                self.assertEqual(captured, source[:len(captured)])
+                self.assertEqual(len(captured) - len(command), len(self.pcm(780)))
+                self.assertEqual([name for name, _ in self.events], ["STT_VAD_START", "STT_VAD_END"])
+
+    async def test_initial_no_speech_wait_begins_after_guard(self):
+        guard = tater.WakeCommandVadGuard()
+        guard.arm()
+        chunks = [self.pcm(20)] * 200
+        captured = await self.capture(chunks, self.scored_vad(), guard)
+        # 80 ms guard + existing 3.5 s initial wait, with at most one packet of
+        # floating-point accumulation error. No end-speech setting is raised.
+        self.assertIn(len(captured), (179, 180))
+        self.assertEqual([name for name, _ in self.events], ["STT_VAD_END"])
+
+    async def test_unmarked_followup_does_not_skip_immediate_speech(self):
+        chunks = [self.pcm(20, 1)] * 4 + [self.pcm(20)] * 100
+        backend_input = []
+
+        def score(data):
+            backend_input.append(data)
+            return 0.9 if any(data) else 0.0
+
+        await self.capture(chunks, SimpleNamespace(process=score), tater.WakeCommandVadGuard())
+        self.assertEqual(backend_input[:4], chunks[:4])
+        self.assertEqual([name for name, _ in self.events], ["STT_VAD_START", "STT_VAD_END"])
 
     async def test_first_command_frame_is_sent_before_vad_has_any_score(self):
         # A new microVAD instance initially returns no score. It must not hold

@@ -26,7 +26,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .conversation_display import ConversationDisplayState
 from .manager import SatelliteRuntime, TaterSatelliteManager
 from .timers import timer_event_command
-from .wake_audio import WakePrerollGate
+from .wake_audio import WakeCommandVadGuard, WakePrerollGate
 from .wake_arbitration import WakeCandidate
 from .wake_word_catalog import is_catalog_url
 
@@ -108,6 +108,7 @@ class TaterAssistSatellite(assist_satellite.AssistSatelliteEntity):
         self._pipeline_event_lock = asyncio.Lock()
         self._conversation_display = ConversationDisplayState(runtime.device_id)
         self._wake_preroll_gate = WakePrerollGate()
+        self._wake_command_vad_guard = WakeCommandVadGuard()
         self._attr_tts_options = {
             tts.ATTR_PREFERRED_FORMAT: "wav",
             tts.ATTR_PREFERRED_SAMPLE_RATE: 16000,
@@ -307,6 +308,7 @@ class TaterAssistSatellite(assist_satellite.AssistSatelliteEntity):
         conversation_id: str,
         audio_format: dict[str, Any],
         candidate: WakeCandidate,
+        vad_guard: WakeCommandVadGuard,
     ) -> None:
         if conversation_id:
             self._conversation_id = conversation_id
@@ -339,8 +341,11 @@ class TaterAssistSatellite(assist_satellite.AssistSatelliteEntity):
                     lambda event, data: self._async_forward_pipeline_event(
                         event, data, candidate
                     ),
+                    vad_guard=vad_guard,
                 )
             else:
+                # HA Assist owns its own VAD. Preserve its original PCM stream;
+                # trimming the margin here would also trim the STT input.
                 await self.async_accept_pipeline_from_satellite(
                     audio_stream=self._audio_stream(),
                     start_stage=PipelineStage.STT,
@@ -388,6 +393,9 @@ class TaterAssistSatellite(assist_satellite.AssistSatelliteEntity):
                 audio_format.get("wake_preroll_boundary"),
             )
         )
+        # Capture one guard per run: a normal stop may precede STT consuming
+        # queued audio, and the next wake must not rearm the previous stream.
+        self._wake_command_vad_guard = WakeCommandVadGuard(audio_format)
         wake_word = str(
             payload.get("wake_word") or payload.get("wake_word_phrase") or ""
         ).replace("_", " ")
@@ -409,7 +417,10 @@ class TaterAssistSatellite(assist_satellite.AssistSatelliteEntity):
         self._wake_candidate = candidate
         self._bridge_task = self.config_entry.async_create_background_task(
             self.hass,
-            self._run_pipeline(wake_word, conversation_id, audio_format, candidate),
+            self._run_pipeline(
+                wake_word, conversation_id, audio_format, candidate,
+                self._wake_command_vad_guard,
+            ),
             f"tater_satellite_pipeline_{self.runtime.device_id}",
         )
         return True
@@ -442,6 +453,7 @@ class TaterAssistSatellite(assist_satellite.AssistSatelliteEntity):
             payload.get("version"),
         )
         if accepted:
+            self._wake_command_vad_guard.arm()
             _LOGGER.debug(
                 "Wake pre-roll boundary received for %s",
                 self.runtime.device_id,

@@ -6,6 +6,9 @@ from collections import deque
 from typing import Any
 
 WAKE_PREROLL_BOUNDARY_VERSION = 1
+# Native/Echo boundary-v1 firmware retains this margin before the estimated
+# command onset. Keep it in STT, but do not let residual wake speech start VAD.
+WAKE_COMMAND_VAD_GUARD_MS = 80
 
 
 def _version(value: Any) -> int:
@@ -13,6 +16,40 @@ def _version(value: Any) -> int:
         return int(value)
     except (TypeError, ValueError):
         return 0
+
+
+class WakeCommandVadGuard:
+    """Exclude the boundary safety margin from VAD, counting PCM frames."""
+
+    def __init__(self, audio_format: dict[str, Any] | None = None) -> None:
+        values = audio_format if isinstance(audio_format, dict) else {}
+
+        def dimension(key: str, default: int, minimum: int, maximum: int) -> int:
+            try:
+                return max(minimum, min(maximum, int(values.get(key, default))))
+            except (TypeError, ValueError, OverflowError):
+                return default
+
+        rate = dimension("rate", 16000, 8000, 48000)
+        self._frame_bytes = dimension("width", 2, 1, 4) * dimension("channels", 1, 1, 8)
+        self._guard_bytes = rate * WAKE_COMMAND_VAD_GUARD_MS // 1000 * self._frame_bytes
+        self._remaining_bytes = 0
+        self._armed = False
+
+    def arm(self) -> None:
+        """Arm once at an accepted marker, never for legacy/follow-up streams."""
+        if not self._armed:
+            self._armed = True
+            self._remaining_bytes = self._guard_bytes
+
+    def vad_audio(self, chunk: bytes) -> bytes:
+        """Return VAD's suffix; callers must forward the original chunk to STT."""
+        skipped = min(
+            self._remaining_bytes,
+            len(chunk) // self._frame_bytes * self._frame_bytes,
+        )
+        self._remaining_bytes -= skipped
+        return chunk[skipped:]
 
 
 class WakePrerollGate:

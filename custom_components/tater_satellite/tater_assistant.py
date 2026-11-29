@@ -29,6 +29,7 @@ import aiohttp
 from .timer_tool import TIMER_TOOL_ID, TIMER_VERBA_DESCRIPTION, TimerTool
 from .scheduled_actions import SCHEDULE_TOOL_ID, SCHEDULE_DESCRIPTION, ScheduledActionsTool
 from .web_search import WEB_SEARCH_TOOL_ID, WEB_SEARCH_DESCRIPTION, WebSearchTool, sources_from_executions
+from .wake_audio import WakeCommandVadGuard
 from .ha_tools import (
     LIST_TOOL_ID, WEATHER_TOOL_ID, BROADCAST_TOOL_ID, MUSIC_TOOL_ID,
     LIST_DESCRIPTION, WEATHER_DESCRIPTION, BROADCAST_DESCRIPTION, MUSIC_DESCRIPTION,
@@ -3403,6 +3404,7 @@ class MiniTaterRuntime:
         audio_format: dict[str, Any] | None,
         sensitivity: str,
         event_callback,
+        vad_guard: WakeCommandVadGuard | None = None,
     ) -> AsyncGenerator[bytes]:
         """Forward command audio immediately; use HA's neural VAD to end capture.
 
@@ -3410,6 +3412,8 @@ class MiniTaterRuntime:
         HA's Assist stream does, send that audio to STT instead of keeping a
         short speech-start buffer that can discard the first spoken words.
         The firmware boundary gate has already removed the wake pre-roll.
+        Its retained safety margin is excluded only from VAD, leaving every
+        command sample available to STT and the normal end-silence unchanged.
         """
         values = audio_format if isinstance(audio_format, dict) else {}
         rate = _bounded_int(values.get("rate"), 16000, 8000, 48000)
@@ -3438,9 +3442,13 @@ class MiniTaterRuntime:
             async for chunk in audio_stream:
                 if not chunk:
                     continue
-                chunk_seconds = len(chunk) / max(1, rate * frame_bytes)
+                vad_audio = vad_guard.vad_audio(chunk) if vad_guard is not None else chunk
+                if not vad_audio:
+                    yield chunk
+                    continue
+                chunk_seconds = len(vad_audio) / max(1, rate * frame_bytes)
                 total_seconds += chunk_seconds
-                speech_probability = backend.process(chunk)
+                speech_probability = backend.process(vad_audio)
 
                 if not speech_started:
                     if speech_probability is not None:
@@ -3625,6 +3633,8 @@ class MiniTaterRuntime:
         audio_format: dict[str, Any],
         conversation_id: str,
         event_callback,
+        *,
+        vad_guard: WakeCommandVadGuard | None = None,
     ) -> None:
         await event_callback("RUN_START", {})
         await event_callback("STT_START", {})
@@ -3633,6 +3643,7 @@ class MiniTaterRuntime:
             audio_format,
             "default",
             event_callback,
+            vad_guard,
         )
         transcript = await self.async_transcribe(vad_stream, audio_format)
         if not transcript:

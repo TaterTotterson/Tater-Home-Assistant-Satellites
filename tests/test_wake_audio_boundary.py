@@ -73,5 +73,44 @@ class WakePrerollGateTests(unittest.TestCase):
         self.assertIn("runtime.assist_entity.device_audio_boundary(payload)", manager)
 
 
+class WakeCommandVadGuardTests(unittest.TestCase):
+    def test_only_an_armed_guard_excludes_the_eighty_ms_margin(self) -> None:
+        guard = wake_audio.WakeCommandVadGuard()
+        margin = b"\x01\x00" * 1280
+        command = b"\x02\x00" * 320
+        self.assertEqual(guard.vad_audio(margin), margin)
+        guard.arm()
+        self.assertEqual(guard.vad_audio(margin + command), command)
+        self.assertEqual(guard.vad_audio(command), command)
+
+    def test_count_audio_frames_across_packet_sizes_and_formats(self) -> None:
+        for rate, width, channels in ((16000, 2, 1), (48000, 2, 2), (8000, 1, 1)):
+            frame_bytes = width * channels
+            margin = b"a" * (rate * 80 // 1000 * frame_bytes)
+            command = b"b" * (rate * 200 // 1000 * frame_bytes)
+            for packet_ms in (20, 80, 160):
+                with self.subTest(rate=rate, width=width, channels=channels, packet_ms=packet_ms):
+                    guard = wake_audio.WakeCommandVadGuard({
+                        "rate": rate, "width": width, "channels": channels,
+                    })
+                    guard.arm()
+                    source = margin + command
+                    packet_bytes = rate * packet_ms // 1000 * frame_bytes
+                    output = b"".join(
+                        guard.vad_audio(source[offset:offset + packet_bytes])
+                        for offset in range(0, len(source), packet_bytes)
+                    )
+                    self.assertEqual(output, command)
+
+    def test_duplicate_arm_does_not_restart_a_consumed_guard(self) -> None:
+        guard = wake_audio.WakeCommandVadGuard()
+        guard.arm()
+        self.assertEqual(guard.vad_audio(b"a" * 640), b"")  # 20 ms
+        guard.arm()
+        self.assertEqual(guard.vad_audio(b"a" * 1920 + b"command"), b"command")
+        guard.arm()
+        self.assertEqual(guard.vad_audio(b"next"), b"next")
+
+
 if __name__ == "__main__":
     unittest.main()

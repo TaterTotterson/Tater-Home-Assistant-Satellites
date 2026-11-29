@@ -12,6 +12,7 @@ const PANEL_ELEMENT_NAME = `tater-satellite-panel-${
     .replace(/^-+|-+$/g, "") || "dev"
 }`;
 const VOICE_DEFAULT_SETTING_KEYS = new Set([
+  "ble_continuous_scan",
   "wake_sound_enabled",
   "wake_sound",
   "wake_sound_url",
@@ -2041,7 +2042,7 @@ class TaterSatellitePanel extends HTMLElement {
     const nearby = [...grouped.values()];
     const scannerBadges = scanners.length
       ? scanners.map((scanner) => {
-          const capacity = scanner.scanning ? `Scanning · ${scanner.remaining_s}s` : !scanner.on_demand ? "Firmware update needed" : scanner.slots
+          const capacity = scanner.scanning ? `Scanning · ${scanner.remaining_s}s` : scanner.continuous ? "Continuous listening enabled" : !scanner.on_demand ? "Firmware update needed" : scanner.slots
             ? `${scanner.free}/${scanner.slots} connections free`
             : "Bluetooth ready";
           return `<span class="badge online">${escapeHtml(scanner.satellite_name)} · ${escapeHtml(capacity)}</span>`;

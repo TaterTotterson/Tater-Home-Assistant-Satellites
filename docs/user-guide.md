@@ -403,7 +403,7 @@ using the physical setup-reset gesture documented in the
 
 Updated Native ESP32, Echo, ThirdReality, and supported Linux satellites can
 provide Bluetooth discovery and active GATT over their existing authenticated
-WebSocket. Bluetooth stays off when unused; there is no automatic room presence
+WebSocket. By default Bluetooth stays off when unused; there is no automatic room presence
 scan. Install the matching updated firmware (including ThirdReality's system
 image for its BlueZ dependencies) to enable the on-demand controls.
 
@@ -416,10 +416,17 @@ attempt and is not saved. Home Assistant uses the bonded satellite as the
 device's connectable path. **Unpair** removes that satellite's bond; saved bonds
 are otherwise preserved across updates.
 
+Enable **Continuous Bluetooth scanning** in **Voice Defaults** for ongoing BLE
+sensor broadcasts. A capable satellite's Voice settings can choose **Use global
+setting**, **On**, or **Off**. The default is off, and listening pauses during
+voice activity. HA integrations can consume these advertisements independently;
+Tater room presence and movement tracking remain removed. **Stop scan** ends
+manual discovery; use the setting to turn continuous listening off.
+
 An active device connection keeps Bluetooth enabled; after the final link and
 discovery end, it powers down following a short idle delay. A saved bond alone
-does not enable it. This mode does not continuously monitor broadcast-only
-Bluetooth sensors or provide Bluetooth speaker audio.
+does not enable it. Broadcast-only sensors need continuous scanning enabled.
+The proxy does not provide Bluetooth speaker audio.
 
 ## Display brightness and night mode
 

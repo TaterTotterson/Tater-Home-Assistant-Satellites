@@ -36,6 +36,14 @@ the Tater Assistant add-on is not required.
   with guided starting points, previews, and reversible saves. Available in both
   assistant modes with its own OpenAI-compatible model connection.
 
+Continuous Bluetooth scanning is **off by default**. In Tater's global satellite
+settings or the Home Assistant bridge's Voice Defaults, enable **Continuous
+Bluetooth scanning** to receive ongoing BLE sensor broadcasts. Each capable
+satellite can choose **Use global setting**, **On**, or **Off**. Scanning pauses
+during voice activity. Turning it off preserves active GATT connections and
+manual discovery. This does not restore Tater room presence or movement tracking;
+HA integrations can consume the forwarded advertisements independently.
+
 Available features depend on the satellite's hardware and firmware.
 
 ## Get started
@@ -195,3 +203,7 @@ runs STT when that selected range arrives, then relays the trainer interval
 only after the idle-only END. Atom/TWA1, native ESP32-S3/TWA2, and legacy TWV1
 remain supported. Existing AEC, Sendspin and command boundary behavior stays
 on the satellite; no new setup toggle is needed for timestamp anchoring.
+
+Original M5Stack Atom Echo firmware aliases map to `atom_echo` in the native
+OTA catalog. Its USB recovery manifest uses ESP32, its 4 MB flash layout and
+0x1c0000-byte app limit. Atom EchoS3R requires a different firmware target.

@@ -14,6 +14,8 @@ EQ_PRESETS = {
 }
 
 DEFAULT_SETTINGS: dict[str, Any] = {
+    "ble_continuous_scan": False,
+    "ble_continuous_scan_mode": "inherit",
     "activation_mode": "both",
     "wake_engine": "micro_wake_word",
     "wake_detector_mode": "mww_oww",
@@ -145,6 +147,7 @@ ECHO_SCREEN_DEFAULTS: dict[str, Any] = {
 
 FIRMWARE_SETTING_KEYS = {
     "activation_mode",
+    "ble_continuous_scan",
     "wake_engine",
     "wake_mww_enabled",
     "wake_oww_enabled",
@@ -319,6 +322,7 @@ SHARED_WAKE_MODEL_SETTING_KEYS = WAKE_FAMILY_SETTING_KEYS - WAKE_DEVICE_SETTING_
 # are API allowlists, not merely UI groupings: unrelated draft fields must not
 # be able to change wake, verifier, trainer, or voice-default state.
 VOICE_DEFAULT_SETTING_KEYS = {
+    "ble_continuous_scan",
     "wake_sound_enabled",
     "wake_sound",
     "wake_sound_url",
@@ -855,6 +859,13 @@ SETTINGS_SCHEMA: list[dict[str, Any]] = [
         "title": "Audio & Conversation",
         "description": "Speaker, microphone, echo cancellation, and follow-up behavior.",
         "fields": [
+            {"key": "ble_continuous_scan", "label": "Continuous Bluetooth scanning", "type": "boolean", "scopes": ["global"],
+             "description": "Off by default. Listen for Bluetooth sensor updates, pausing during voice activity. May affect voice response performance."},
+            {"key": "ble_continuous_scan_mode", "label": "Continuous Bluetooth scanning", "type": "select", "scopes": ["device"],
+             "required_capability": "ble_continuous_scan",
+             "options": [{"value": "inherit", "label": "Use global setting"}, {"value": "on", "label": "On"}, {"value": "off", "label": "Off"}],
+             "description": "Listen for Bluetooth sensor updates, pausing during voice activity. May affect voice response performance."},
+
             {"key": "muted", "label": "Mute microphone", "type": "boolean"},
             {
                 "key": "continued_chat",
@@ -1310,6 +1321,7 @@ SETTINGS_SCHEMA: list[dict[str, Any]] = [
 ]
 
 _ALLOWED = {
+    "ble_continuous_scan_mode": {"inherit", "on", "off"},
     "activation_mode": {"wake_word", "push_to_talk", "both"},
     "eq_preset": {*EQ_PRESETS, "manual"},
     "wake_engine": {"micro_wake_word", "button", "off"},
@@ -1338,6 +1350,7 @@ _ALLOWED = {
     "led_music_animation": {row["value"] for row in MUSIC_ANIMATION_OPTIONS},
 }
 _BOOL_KEYS = {
+    "ble_continuous_scan",
     "wake_mww_enabled",
     "wake_oww_enabled",
     "wake_nww_enabled",
@@ -1880,7 +1893,10 @@ def merged_settings(
         base=base_values,
         partial=True,
     )
-    return normalize_settings({**base_values, **override_values})
+    result = normalize_settings({**base_values, **override_values})
+    mode = result["ble_continuous_scan_mode"]
+    result["ble_continuous_scan"] = global_values["ble_continuous_scan"] if mode == "inherit" else mode == "on"
+    return result
 
 
 def firmware_payload(
@@ -1896,6 +1912,8 @@ def firmware_payload(
     payload = {
         key: value for key, value in normalized.items() if key in FIRMWARE_SETTING_KEYS
     }
+    if (capabilities or {}).get("ble_continuous_scan") is not True:
+        payload.pop("ble_continuous_scan", None)
     for key in DEVICE_ACTIVATION_KEYS:
         if not supports_activation_controls(board, capabilities) or key not in settings:
             payload.pop(key, None)

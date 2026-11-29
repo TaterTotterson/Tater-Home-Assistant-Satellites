@@ -1850,7 +1850,7 @@ class TaterSatelliteManager:
     @staticmethod
     def _global_override_keys(changed_keys: set[str]) -> set[str]:
         """Expand dependent settings that must move together across satellites."""
-        keys = set(changed_keys)
+        keys = set(changed_keys) - {"ble_continuous_scan"}
         if keys.intersection(_WAKE_MODEL_SETTING_KEYS):
             keys.update(_WAKE_MODEL_SETTING_KEYS)
         if keys.intersection(_WAKE_SOUND_SETTING_KEYS):
@@ -2528,6 +2528,8 @@ class TaterSatelliteManager:
             if key not in _GLOBAL_WAKE_VERIFIER_KEYS
             and key not in SHARED_WAKE_MODEL_SETTING_KEYS
         }
+        if "ble_continuous_scan" in device_values and "ble_continuous_scan_mode" not in device_values:
+            device_values["ble_continuous_scan_mode"] = "on" if normalize_settings(device_values)["ble_continuous_scan"] else "off"
         if "wake_sound_url" in device_values and text(
             device_values.get("wake_sound_url")
         ) != text(base.get("wake_sound_url")):

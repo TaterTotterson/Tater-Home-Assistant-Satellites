@@ -35,6 +35,23 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(3): self.proxy.snapshot()
         self.runtime.async_request.assert_not_awaited()
 
+    async def test_continuous_forwarding_requires_capability_and_opt_in(self):
+        received = []
+        self.proxy._scanners["sat1"] = SimpleNamespace(feed=received.append)
+        self.manager.effective_settings = lambda _: {"ble_continuous_scan": True}
+        payload = {"adverts": [{"address": "AA:BB:CC:DD:EE:FF"}]}
+        self.proxy.handle_message(self.runtime, "ble.advertisements", payload)
+        self.assertEqual(received, [])
+        self.runtime.capabilities["ble_continuous_scan"] = True
+        self.proxy.handle_message(self.runtime, "ble.advertisements", payload)
+        self.assertEqual(received, [payload])
+        self.proxy._scan_until["sat1"] = time.time() - 1
+        self.proxy.handle_message(self.runtime, "ble.advertisements", payload)
+        self.assertEqual(received, [payload, payload])
+        self.manager.effective_settings = lambda _: {"ble_continuous_scan": False}
+        self.proxy.handle_message(self.runtime, "ble.advertisements", payload)
+        self.assertEqual(received, [payload, payload])
+
     async def test_only_explicit_discovery_accepts_advertisements(self):
         scanner = SimpleNamespace(feed=lambda payload: received.append(payload))
         self.proxy._scanners["sat1"] = scanner

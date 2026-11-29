@@ -34,6 +34,7 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:[-+.]([A-Za-z0-9_.-]+))?$")
 USB_APP_PARTITION_SIZE = 0x300000
 USB_APP_PARTITION_OFFSETS = {
+    "4mb": (0x10000, 0x1D0000),
     "8mb": (0x20000, 0x320000),
     "16mb": (0x20000, 0x320000, 0x620000),
 }
@@ -61,6 +62,12 @@ def usb_app_partition_offsets(flash_size: Any) -> tuple[int, ...]:
             f"USB keep-settings updates do not support flash size {flash_size!r}"
         )
     return offsets
+
+
+def usb_app_partition_size(flash_size: Any) -> int:
+    """Keep Atom's smaller application slots bounded during USB updates."""
+    usb_app_partition_offsets(flash_size)
+    return 0x1C0000 if str(flash_size or "").strip().lower() == "4mb" else USB_APP_PARTITION_SIZE
 
 
 def version_tuple(value: Any) -> tuple[int, int, int, int, str]:
@@ -541,6 +548,7 @@ class FirmwareCatalog:
                     or display_version(row.get("firmware_version"))
                 ),
                 "flash_size": str(row.get("flash_size") or ""),
+                "chip_family": str(row.get("chip_family") or ("ESP32" if key == "atom_echo" else "ESP32-S3")),
                 "xmos_firmware": (
                     dict(row["xmos_firmware"])
                     if isinstance(row.get("xmos_firmware"), dict)
@@ -778,7 +786,7 @@ class FirmwareCatalog:
         signed = await self.async_prepare(board, kind)
         artifact = self._artifact_row(board, kind)
         flash_size = str(artifact.get("flash_size") or info.get("flash_size") or "")
-        if kind == "ota" and signed.path.stat().st_size > USB_APP_PARTITION_SIZE:
+        if kind == "ota" and signed.path.stat().st_size > usb_app_partition_size(flash_size):
             raise ValueError(
                 "The OTA image is too large for the satellite app partition"
             )
@@ -801,7 +809,7 @@ class FirmwareCatalog:
             "new_install_prompt_erase": kind == "factory",
             "builds": [
                 {
-                    "chipFamily": "ESP32-S3",
+                    "chipFamily": info.get("chip_family") or "ESP32-S3",
                     "parts": [
                         {"path": binary_url, "offset": offset}
                         for offset in offsets

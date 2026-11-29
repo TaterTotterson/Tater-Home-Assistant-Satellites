@@ -631,7 +631,11 @@ class TaterBluetoothProxyManager:
         """Consume Bluetooth advertisement and GATT event messages."""
         scanner = self._scanners.get(scanner_source(runtime))
         if kind == "ble.advertisements":
-            if scanner is not None and self._scan_until.get(runtime.device_id, 0) > time.time():
+            continuous = (
+                runtime.capabilities.get("ble_continuous_scan") is True
+                and self.manager.effective_settings(runtime.device_id).get("ble_continuous_scan") is True
+            )
+            if scanner is not None and (continuous or self._scan_until.get(runtime.device_id, 0) > time.time()):
                 scanner.feed(payload)
             return True
         if kind != "ble.gatt.event":
@@ -877,6 +881,7 @@ class TaterBluetoothProxyManager:
                     "free": scanner._free,
                     "allocated": list(scanner._allocated),
                     "on_demand": scanner.runtime.capabilities.get("ble_on_demand") is True,
+                    "continuous": scanner.runtime.capabilities.get("ble_continuous_scan") is True and self.manager.effective_settings(scanner.runtime.device_id).get("ble_continuous_scan") is True,
                     "scanning": self._scan_until.get(scanner.runtime.device_id, 0) > time.time(),
                     "enabled": self._radio_status.get(scanner.runtime.device_id, {}).get("enabled", False),
                     "remaining_s": max(0, int(self._scan_until.get(scanner.runtime.device_id, 0) - time.time())),

@@ -43,8 +43,9 @@ class FirmwareUsbModeTests(unittest.TestCase):
 
         self.assertEqual(offsets("8MB"), (0x20000, 0x320000))
         self.assertEqual(offsets("16MB"), (0x20000, 0x320000, 0x620000))
+        self.assertEqual(offsets("4MB"), (0x10000, 0x1D0000))
         with self.assertRaisesRegex(ValueError, "do not support flash size"):
-            offsets("4MB")
+            offsets("2MB")
 
     def test_web_manifest_switches_artifact_offsets_and_erase_prompt(self) -> None:
         source = FIRMWARE_PATH.read_text(encoding="utf-8")

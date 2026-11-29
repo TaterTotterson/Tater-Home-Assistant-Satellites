@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.40
+
+- Restore opt-in continuous Bluetooth advertisement scanning, off by default,
+  with voice-activity pauses and preserved manual discovery/GATT connections.
+- Add a global scanning default and capability-gated per-satellite Use global / On / Off controls. Forward ongoing advertisements into Home Assistant Bluetooth only for opted-in satellites and show continuous-listening status. Keep room presence and movement tracking removed.
+- Add original M5Stack Atom Echo firmware catalog/OTA recognition and ESP32/4 MB USB recovery metadata, including its smaller app-slot size limits. Keep Atom EchoS3R separate.
+- Preserve controller overrides across global setting changes and retain existing manual discovery, active GATT links and saved bonds. Physical BLE coverage/latency and Atom OTA testing remain pending.
+
 ## 1.4.39
 
 - Add live activation-mode controls for the original Atom Echo: Wake word,

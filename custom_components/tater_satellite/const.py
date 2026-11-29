@@ -68,6 +68,11 @@ FIRMWARE_REFRESH_SECONDS: Final = 15 * 60
 FIRMWARE_DOWNLOAD_MAX_BYTES: Final = 192 * 1024 * 1024
 
 BOARD_MANIFEST_KEYS: Final = {
+    "atom-echo": "atom_echo",
+    "atom_echo": "atom_echo",
+    "m5stack-atom-echo": "atom_echo",
+    "m5stack_atom_echo": "atom_echo",
+    "atomecho": "atom_echo",
     "biscuit": "biscuit",
     "echo-dot-2": "biscuit",
     "echo_dot_2": "biscuit",
@@ -114,6 +119,7 @@ BOARD_MANIFEST_KEYS: Final = {
 }
 
 BOARD_LABELS: Final = {
+    "atom_echo": "M5Stack Atom Echo",
     "biscuit": "Echo Dot 2 (Biscuit)",
     "checkers": "Echo Show 5 1st Gen (Checkers)",
     "radar": "Echo 2nd Gen (Radar)",

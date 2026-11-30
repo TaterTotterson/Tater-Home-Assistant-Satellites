@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.42
+
+- Link each satellite's Bluetooth scanner to its actual Home Assistant device
+  registry ID, providing the correct parent satellite for HA's area handling.
+- Handle first connections before the satellite's entities have registered.
+  Keep scanner registration working if optional device metadata is unavailable,
+  and cover multiple satellites, reconnects and registry failures with tests.
+- This supplies the bridge-side correction for [#19](https://github.com/TaterTotterson/Tater-Home-Assistant-Satellites/issues/19).
+  Home Assistant Core's separate scanner-entry merging issue remains. No
+  satellite firmware update is required for this bridge change.
+
 ## 1.4.41
 
 - Keep Mini-Tater listening through a pause after the wake word by excluding

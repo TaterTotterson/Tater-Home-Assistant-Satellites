@@ -47,6 +47,11 @@ during voice activity. Turning it off preserves active GATT connections and
 manual discovery. This does not restore Tater room presence or movement tracking;
 HA integrations can consume the forwarded advertisements independently.
 
+Bluetooth scanners link to their parent satellite's Home Assistant device.
+HA Core can still merge scanner entries belonging to one integration; the
+bridge's device link does not resolve that separate upstream behavior. See
+[#19](https://github.com/TaterTotterson/Tater-Home-Assistant-Satellites/issues/19).
+
 Available features depend on the satellite's hardware and firmware.
 
 ## Get started

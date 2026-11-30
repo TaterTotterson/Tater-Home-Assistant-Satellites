@@ -28,6 +28,7 @@ from habluetooth import (
     get_manager as get_bluetooth_manager,
 )
 from homeassistant.components import bluetooth
+from homeassistant.helpers import device_registry as dr
 
 from .const import DOMAIN
 
@@ -541,6 +542,33 @@ class TaterBluetoothProxyManager:
         scanner = self._scanners.get(source)
         return scanner.runtime if scanner is not None else None
 
+    def _source_device_id(self, runtime: SatelliteRuntime) -> str | None:
+        """Resolve the satellite's HA registry id before scanner registration."""
+        try:
+            device = self.manager._registry_device(runtime.device_id)
+            if device is None:
+                # A first connection can precede entity/device registration.
+                # Use the same identity and metadata as TaterSatelliteEntity.
+                device = dr.async_get(self.manager.hass).async_get_or_create(
+                    config_entry_id=self.manager.entry.entry_id,
+                    identifiers={(DOMAIN, runtime.device_id)},
+                    name=runtime.name,
+                    manufacturer="Tater",
+                    model=runtime.board or "Native Satellite",
+                    sw_version=runtime.firmware_version or None,
+                    suggested_area=runtime.room or None,
+                )
+            return device.id
+        except Exception as err:  # noqa: BLE001
+            # Optional registry metadata must not prevent the satellite link
+            # or its existing scanner/voice behavior from coming online.
+            _LOGGER.warning(
+                "Could not link Bluetooth scanner for %s to its HA device: %s",
+                runtime.name,
+                err,
+            )
+            return None
+
     def async_connect_runtime(self, runtime: SatelliteRuntime) -> None:
         """Register a newly connected compatible satellite with HA Bluetooth."""
         if not self.supported(runtime):
@@ -554,6 +582,7 @@ class TaterBluetoothProxyManager:
             source_domain=DOMAIN,
             source_model=runtime.board or "Tater satellite",
             source_config_entry_id=self.manager.entry.entry_id,
+            source_device_id=self._source_device_id(runtime),
         )
         cancel_setup = scanner.async_setup()
         self._scanners[source] = scanner

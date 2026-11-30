@@ -2,9 +2,10 @@ name: Hassfest validation
 
 on:
   push:
+    # Tagged builds are validated by the release workflow.
+    branches:
+      - "**"
   pull_request:
-  schedule:
-    - cron: "23 5 * * *"
   workflow_dispatch:
 
 permissions:

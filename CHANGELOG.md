@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.43
+
+- Move the global **Continuous Bluetooth scanning** toggle from Voice Defaults
+  → Conversation to the **Bluetooth** page.
+- Add Bluetooth's own Save and Discard controls so its changes stay separate
+  from unfinished Voice Defaults edits. Keep the existing scanning default and
+  per-satellite Use global / On / Off overrides.
+
 ## 1.4.42
 
 - Link each satellite's Bluetooth scanner to its actual Home Assistant device

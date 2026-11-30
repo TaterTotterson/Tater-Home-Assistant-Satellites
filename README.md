@@ -40,7 +40,7 @@ the Tater Assistant add-on is not required.
   assistant modes with its own OpenAI-compatible model connection.
 
 Continuous Bluetooth scanning is **off by default**. In Tater's global satellite
-settings or the Home Assistant bridge's Voice Defaults, enable **Continuous
+settings or the Home Assistant bridge's **Bluetooth** page, enable **Continuous
 Bluetooth scanning** to receive ongoing BLE sensor broadcasts. Each capable
 satellite can choose **Use global setting**, **On**, or **Off**. Scanning pauses
 during voice activity. Turning it off preserves active GATT connections and

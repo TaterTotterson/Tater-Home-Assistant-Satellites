@@ -936,9 +936,10 @@ test('physical volume updates refresh the control without leaking stale volume i
 
 test('domain saves retain the existing API allowlists', async () => {
   const panel = fixture();
-  panel._globalDraft = { continued_chat: true, capture_wake_audio: true, wake_verifier_threshold: 0.9, wake_verifier_window_ms: 2000, wake_verifier_timeout_ms: 1200, wake_word_url: 'must-not-cross-boundaries' };
+  panel._globalDraft = { ble_continuous_scan: true, continued_chat: true, capture_wake_audio: true, wake_verifier_threshold: 0.9, wake_verifier_window_ms: 2000, wake_verifier_timeout_ms: 1200, wake_word_url: 'must-not-cross-boundaries' };
   const cases = [
     ['save-global', 'settings/global', { continued_chat: true }],
+    ['save-bluetooth-settings', 'settings/global', { ble_continuous_scan: true }],
     ['save-trainer', 'settings/trainer', { capture_wake_audio: true }],
     ['save-verifier', 'settings/verifier', { wake_verifier_threshold: 0.9, wake_verifier_window_ms: 2000, wake_verifier_timeout_ms: 1200 }],
   ];
@@ -948,6 +949,42 @@ test('domain saves retain the existing API allowlists', async () => {
     await control.listeners.click();
     assert.deepEqual(request, ['POST', endpoint, { settings: expected }]);
   }
+});
+
+test('Bluetooth scanning lives on its own page and preserves pending voice changes', async () => {
+  const panel = fixture();
+  panel._tab = 'bluetooth';
+  panel._voiceSection = 'conversation';
+  panel._globalDraft.continued_chat = false;
+  panel.markDirty('global', 'continued_chat');
+  assert.match(panel.renderBluetooth(), /data-setting="ble_continuous_scan"/);
+  assert.doesNotMatch(panel.renderVoiceDefaults(), /data-setting="ble_continuous_scan"/);
+  const toggle = { type: 'checkbox', checked: true, dataset: { scope: 'global', setting: 'ble_continuous_scan' } };
+  const save = {}, discard = {};
+  controls(panel, { '[data-action="save-bluetooth-settings"]': save, '[data-action="reset-draft"]': discard }, { '[data-setting]': [toggle] });
+  toggle.listeners.change();
+  panel.syncDrafts(panel._data);
+  assert.equal(panel._globalDraft.ble_continuous_scan, true, 'polling retains the Bluetooth draft');
+  assert.equal(panel.pageHasDraft('bluetooth'), true);
+  assert.equal(panel.pageHasDraft('defaults'), true);
+  let request;
+  panel.api = async (...args) => {
+    request = args;
+    panel._data.global_settings.ble_continuous_scan = args[2].settings.ble_continuous_scan;
+  };
+  panel.load = async () => panel.syncDrafts(panel._data);
+  await save.listeners.click();
+  assert.deepEqual(request, ['POST', 'settings/global', { settings: { ble_continuous_scan: true } }]);
+  assert.equal(panel.pageHasDraft('bluetooth'), false);
+  assert.equal(panel._globalDraft.continued_chat, false);
+  assert.equal(panel.pageHasDraft('defaults'), true);
+  toggle.checked = false;
+  toggle.listeners.change();
+  discard.listeners.click();
+  assert.equal(panel._globalDraft.ble_continuous_scan, true);
+  assert.equal(panel.pageHasDraft('bluetooth'), false);
+  assert.equal(panel._globalDraft.continued_chat, false);
+  assert.equal(panel.pageHasDraft('defaults'), true);
 });
 
 test('wake-check wait slider shows milliseconds and saves a numeric live timeout', async () => {

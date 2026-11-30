@@ -855,12 +855,20 @@ SETTINGS_SCHEMA: list[dict[str, Any]] = [
         ],
     },
     {
+        "section": "bluetooth",
+        "title": "Continuous scanning",
+        "scopes": ["global"],
+        "description": "Default for compatible satellites using the global Bluetooth setting.",
+        "fields": [
+            {"key": "ble_continuous_scan", "label": "Continuous Bluetooth scanning", "type": "boolean", "scopes": ["global"],
+             "description": "Off by default. Listen for Bluetooth sensor updates, pausing during voice activity. May affect voice response performance."},
+        ],
+    },
+    {
         "section": "audio",
         "title": "Audio & Conversation",
         "description": "Speaker, microphone, echo cancellation, and follow-up behavior.",
         "fields": [
-            {"key": "ble_continuous_scan", "label": "Continuous Bluetooth scanning", "type": "boolean", "scopes": ["global"],
-             "description": "Off by default. Listen for Bluetooth sensor updates, pausing during voice activity. May affect voice response performance."},
             {"key": "ble_continuous_scan_mode", "label": "Continuous Bluetooth scanning", "type": "select", "scopes": ["device"],
              "required_capability": "ble_continuous_scan",
              "options": [{"value": "inherit", "label": "Use global setting"}, {"value": "on", "label": "On"}, {"value": "off", "label": "Off"}],

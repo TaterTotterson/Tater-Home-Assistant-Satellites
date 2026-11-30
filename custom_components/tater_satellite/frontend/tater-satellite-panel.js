@@ -12,7 +12,6 @@ const PANEL_ELEMENT_NAME = `tater-satellite-panel-${
     .replace(/^-+|-+$/g, "") || "dev"
 }`;
 const VOICE_DEFAULT_SETTING_KEYS = new Set([
-  "ble_continuous_scan",
   "wake_sound_enabled",
   "wake_sound",
   "wake_sound_url",
@@ -25,6 +24,7 @@ const VOICE_DEFAULT_SETTING_KEYS = new Set([
   "aec_delay_ms",
   "logging_level",
 ]);
+const BLUETOOTH_SETTING_KEYS = new Set(["ble_continuous_scan"]);
 const TRAINER_SETTING_KEYS = new Set([
   "capture_wake_audio",
   "capture_close_misses",
@@ -370,6 +370,7 @@ class TaterSatellitePanel extends HTMLElement {
     if (scope === "device") return `device:${this._selectedDeviceId}`;
     if (scope === "identity") return `identity:${this._selectedDeviceId}`;
     if (scope === "global") {
+      if (BLUETOOTH_SETTING_KEYS.has(key)) return "bluetooth";
       if (TRAINER_SETTING_KEYS.has(key)) return "trainer";
       if (WAKE_VERIFIER_SETTING_KEYS.has(key)) return "verifier";
     }
@@ -674,7 +675,7 @@ class TaterSatellitePanel extends HTMLElement {
   }
 
   renderDraftFooter(scope, buttons) {
-    return `<footer class="sticky-actions workspace-save-bar"><div><strong data-draft-status="${scope}">${this.isScopeDirty(scope) ? "Unsaved changes" : "Settings synchronized"}</strong><span>${scope === "device" ? "Applies to this satellite." : scope === "doorbell" ? "Applies to this doorbell." : "Applies to the shared profile."}</span></div><div class="row-actions">${buttons}</div></footer>`;
+    return `<footer class="sticky-actions workspace-save-bar"><div><strong data-draft-status="${scope}">${this.isScopeDirty(scope) ? "Unsaved changes" : "Settings synchronized"}</strong><span>${scope === "device" ? "Applies to this satellite." : scope === "doorbell" ? "Applies to this doorbell." : scope === "bluetooth" ? "Applies to satellites using the global Bluetooth setting." : "Applies to the shared profile."}</span></div><div class="row-actions">${buttons}</div></footer>`;
   }
 
   renderDialog() {
@@ -2082,15 +2083,20 @@ class TaterSatellitePanel extends HTMLElement {
       <section class="card section-card bluetooth-hero">
         <div>
           <h2>Satellite Bluetooth Proxy</h2>
-          <p class="muted">Discover and connect devices through a compatible satellite. Bluetooth sleeps when unused; scans stop automatically, while active device connections stay open. Opening this page does not start a scan.</p>
+          <p class="muted">Discover and connect devices through a compatible satellite. Enable continuous scanning for ongoing Bluetooth sensor updates, or start a 15-second discovery scan when needed. Opening this page does not start a scan.</p>
           <div class="bluetooth-proxies">${scannerBadges}</div>
         </div>
         <div class="bluetooth-mark">ᛒ</div>
       </section>
+      ${this.renderSettingsSections(this._globalDraft || {}, "global", null, { include: ["bluetooth"] })}
       <div class="device-head" style="margin:22px 0 10px"><div><h2>Paired devices</h2><div class="muted">PIN-protected bonds saved on a satellite.</div></div></div>
       <div class="grid">${pairedCards}</div>
       <div class="device-head" style="margin:24px 0 10px"><div><h2>Nearby devices</h2><div class="muted">Choose the satellite that will hold this device’s bond.</div></div><button class="primary" data-action="bluetooth-scan" ${this._loading || !scanners.some(scanner => scanner.on_demand) ? "disabled" : ""}>Scan for devices · 15s</button><button data-action="bluetooth-stop" ${this._loading || !scanners.some(scanner => scanner.scanning) ? "disabled" : ""}>Stop scan</button></div>
       <div class="grid">${nearbyCards}</div>
+      ${this.renderDraftFooter("bluetooth", `
+        <button data-action="reset-draft">Discard changes</button>
+        <button class="primary" data-action="save-bluetooth-settings" ${this._loading ? "disabled" : ""}>Save Bluetooth settings</button>
+      `)}
     `;
   }
 
@@ -2443,7 +2449,7 @@ class TaterSatellitePanel extends HTMLElement {
   }
 
   renderVoiceDefaults() {
-    const sections = this.settingsSectionsFor(this._globalDraft || {}, "global", null, { exclude: ["wake", "feedback", "verifier"] });
+    const sections = this.settingsSectionsFor(this._globalDraft || {}, "global", null, { exclude: ["wake", "feedback", "verifier", "bluetooth"] });
     const available = new Set(sections.map((section) => section.section));
     const covered = new Set(SHARED_SETTING_GROUPS.flatMap((group) => group.sections));
     const other = [...available].filter((section) => !covered.has(section));
@@ -3997,6 +4003,15 @@ class TaterSatellitePanel extends HTMLElement {
         ["global"],
       ),
     );
+    root.querySelector('[data-action="save-bluetooth-settings"]')?.addEventListener("click", () =>
+      this.run(
+        () => this.api("POST", "settings/global", {
+          settings: pickSettings(this._globalDraft, BLUETOOTH_SETTING_KEYS),
+        }),
+        "Bluetooth settings saved and pushed live.",
+        ["bluetooth"],
+      ),
+    );
     root.querySelector('[data-action="save-trainer"]')?.addEventListener("click", () =>
       this.run(
         () => this.api("POST", "settings/trainer", {
@@ -4040,7 +4055,7 @@ class TaterSatellitePanel extends HTMLElement {
       this.render();
     });
     root.querySelector('[data-action="reset-draft"]')?.addEventListener("click", () => {
-      const scope = { trainer: "trainer", verifier: "verifier", arbitration: "arbitration" }[this._tab] || "global";
+      const scope = { trainer: "trainer", verifier: "verifier", arbitration: "arbitration", bluetooth: "bluetooth" }[this._tab] || "global";
       this.clearDirty(scope);
       this.syncDrafts(this._data);
       this.render();

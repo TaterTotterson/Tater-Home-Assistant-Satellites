@@ -251,8 +251,10 @@ class DoorbellCoordinator:
         # Render one complete clip for players such as Protect that decode the
         # source with FFmpeg. Do not require a specific speaker brand or TTS provider.
         runtime = self.manager.tater_assistant
+        target = self.manager.media.target_from_entity_id(entity_id)
+        device_id = target if target in self.manager.runtimes else ""
         if runtime.settings().get("assistant_mode") == "tater":
-            mime, audio = await runtime.async_synthesize(speech)
+            mime, audio = await runtime.async_synthesize(speech, device_id=device_id)
         else:
             from homeassistant.components.assist_pipeline import async_get_pipeline
             from homeassistant.components.tts import async_get_media_source_audio
@@ -261,10 +263,12 @@ class DoorbellCoordinator:
             pipeline = async_get_pipeline(self.hass)
             if not pipeline.tts_engine:
                 raise RuntimeError("Choose a TTS provider in Home Assistant's default Assist pipeline")
-            options = {"voice": pipeline.tts_voice} if pipeline.tts_voice else None
+            options = {"voice": pipeline.tts_voice} if pipeline.tts_voice else {}
+            if device_id:
+                options["preferred_format"] = runtime.tts_preferred_format(device_id)
             media_id = generate_media_source_id(
                 self.hass, speech, engine=pipeline.tts_engine,
-                language=pipeline.tts_language, options=options,
+                language=pipeline.tts_language, options=options or None,
             )
             extension, audio = await async_get_media_source_audio(self.hass, media_id)
             mime = {"wav": "audio/wav", "mp3": "audio/mpeg"}.get(extension)

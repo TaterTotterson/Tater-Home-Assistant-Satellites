@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.4.44
+
+- Add **TTS audio format** under **Voice Defaults → Conversation**, with WAV
+  as the default and MP3 as an option for setups where WAV playback buffers.
+- Add **Use global setting / WAV / MP3** under each satellite's **Audio**
+  settings. Explicit overrides survive global changes, and saved preferences
+  apply to the next spoken reply or generated announcement in both Home
+  Assistant and Mini-Tater modes.
+- Have Mini-Tater request the selected format from compatible TTS providers,
+  converting mismatched output and Wyoming audio through Home Assistant's
+  FFmpeg only when needed. Honor destination preferences for replies,
+  identification messages, doorbell greetings and broadcasts; mixed broadcasts
+  generate speech once and prepare a clip for each requested format.
+- Keep WAV as the default and preserve matching provider audio. Bound conversion
+  size and duration, and clean up converter processes on cancellation or failure.
+  No satellite firmware update is required.
+- Run repository checks on code changes and manual requests instead of daily
+  schedules, while retaining release validation.
+
 ## 1.4.43
 
 - Move the global **Continuous Bluetooth scanning** toggle from Voice Defaults

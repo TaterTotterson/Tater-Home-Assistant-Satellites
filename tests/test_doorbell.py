@@ -85,6 +85,7 @@ class DoorbellTests(unittest.IsolatedAsyncioTestCase):
             _describe_images=AsyncMock(return_value="Hello! You can leave that parcel by the door."),
             async_synthesize=AsyncMock(return_value=("audio/wav", b"mini-tts")), store_clip=Mock(return_value="clip-id"))
         self.manager = SimpleNamespace(hass=self.hass, data={}, tater_assistant=self.voice,
+            media=SimpleNamespace(target_from_entity_id=lambda entity_id: ""),
             entry=SimpleNamespace(async_create_background_task=lambda hass, coro, name: asyncio.create_task(coro, name=name)),
             runtimes={"rook": SimpleNamespace(device_id="rook", name="Rook", connected=True,
                 capabilities={"screen_cameras": True, "screen_camera_popup_version": 1})},
@@ -132,9 +133,22 @@ class DoorbellTests(unittest.IsolatedAsyncioTestCase):
         row = await self.save(screens=[])
         result = await self.runtime.async_test(row["id"])
         self.assertEqual(result["status"], "sent")
-        self.voice.async_synthesize.assert_awaited_once_with(result["greeting"])
+        self.voice.async_synthesize.assert_awaited_once_with(result["greeting"], device_id="")
         self.tts_audio.assert_not_awaited()
         self.assertTrue(self.hass.services.async_call.await_args.args[2]["announce"])
+
+    async def test_native_doorbell_destination_is_passed_to_mini_tater(self):
+        self.voice.settings = lambda: {"assistant_mode": "tater"}
+        self.manager.media.target_from_entity_id = lambda entity_id: "rook"
+        await self.runtime._speak("media_player.other_brand", "Hello")
+        self.voice.async_synthesize.assert_awaited_once_with("Hello", device_id="rook")
+
+    async def test_native_ha_doorbell_destination_uses_its_format_preference(self):
+        self.manager.media.target_from_entity_id = lambda entity_id: "rook"
+        self.voice.tts_preferred_format = Mock(return_value="mp3")
+        await self.runtime._speak("media_player.other_brand", "Hello")
+        self.voice.tts_preferred_format.assert_called_once_with("rook")
+        self.assertEqual(self.tts_source.call_args.kwargs["options"], {"voice": "chosen_voice", "preferred_format": "mp3"})
 
     async def test_screens_open_while_vision_waits_and_survive_failure(self):
         started = asyncio.Event()

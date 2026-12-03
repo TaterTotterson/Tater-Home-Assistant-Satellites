@@ -936,9 +936,9 @@ test('physical volume updates refresh the control without leaking stale volume i
 
 test('domain saves retain the existing API allowlists', async () => {
   const panel = fixture();
-  panel._globalDraft = { ble_continuous_scan: true, continued_chat: true, capture_wake_audio: true, wake_verifier_threshold: 0.9, wake_verifier_window_ms: 2000, wake_verifier_timeout_ms: 1200, wake_word_url: 'must-not-cross-boundaries' };
+  panel._globalDraft = { ble_continuous_scan: true, tts_preferred_format: 'mp3', continued_chat: true, capture_wake_audio: true, wake_verifier_threshold: 0.9, wake_verifier_window_ms: 2000, wake_verifier_timeout_ms: 1200, wake_word_url: 'must-not-cross-boundaries' };
   const cases = [
-    ['save-global', 'settings/global', { continued_chat: true }],
+    ['save-global', 'settings/global', { tts_preferred_format: 'mp3', continued_chat: true }],
     ['save-bluetooth-settings', 'settings/global', { ble_continuous_scan: true }],
     ['save-trainer', 'settings/trainer', { capture_wake_audio: true }],
     ['save-verifier', 'settings/verifier', { wake_verifier_threshold: 0.9, wake_verifier_window_ms: 2000, wake_verifier_timeout_ms: 1200 }],
@@ -949,6 +949,42 @@ test('domain saves retain the existing API allowlists', async () => {
     await control.listeners.click();
     assert.deepEqual(request, ['POST', endpoint, { settings: expected }]);
   }
+});
+
+test('TTS format is available in both assistant modes with an independent device Audio override', async () => {
+  const panel = fixture();
+  panel._voiceSection = 'conversation';
+  for (const mode of ['home_assistant', 'tater']) {
+    panel._taterDraft.assistant_mode = mode;
+    const globalHtml = panel.renderVoiceDefaults();
+    assert.match(globalHtml, /data-setting="tts_preferred_format"/);
+    assert.doesNotMatch(globalHtml, /data-setting="tts_preferred_format_mode"/);
+    for (const device of panel._data.devices) {
+      panel.prepareDeviceDraft(device.device_id);
+      panel._deviceSection = 'audio';
+      const audio = panel.renderDeviceEditor(device);
+      assert.match(audio, /data-setting="tts_preferred_format_mode"/);
+      assert.match(audio, /Use global setting[\s\S]*WAV[\s\S]*MP3/);
+      assert.doesNotMatch(audio, /data-setting="tts_preferred_format"/);
+      panel._deviceSection = 'voice';
+      assert.doesNotMatch(panel.renderDeviceEditor(device), /data-setting="tts_preferred_format/);
+    }
+  }
+  panel.prepareDeviceDraft('one');
+  panel._deviceSection = 'audio';
+  const select = { value: 'mp3', dataset: { scope: 'device', setting: 'tts_preferred_format_mode' } };
+  const save = {};
+  controls(panel, { '[data-action="save-device"]': save }, { '[data-setting]': [select] });
+  select.listeners.change();
+  panel.syncDrafts(panel._data);
+  assert.equal(panel._deviceDraft.tts_preferred_format_mode, 'mp3', 'polling preserves the selection');
+  let request;
+  panel.api = async (...args) => { request = args; };
+  panel.run = async action => action();
+  await save.listeners.click();
+  assert.deepEqual(request, ['POST', 'settings/device/one', { settings: { tts_preferred_format_mode: 'mp3' }, pipeline_id: '' }]);
+  assert.equal(panel._globalDraft.tts_preferred_format, 'wav');
+  assert.equal(panel._data.devices[1].settings.tts_preferred_format_mode, 'inherit');
 });
 
 test('Bluetooth scanning lives on its own page and preserves pending voice changes', async () => {

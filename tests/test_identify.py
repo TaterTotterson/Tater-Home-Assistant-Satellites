@@ -98,7 +98,7 @@ class IdentifyTests(unittest.IsolatedAsyncioTestCase):
     async def test_mini_tater_uses_configured_tts_and_serves_a_real_clip_url(self):
         self.tater.settings.return_value = {"assistant_mode": "tater"}
         await identify(self.manager, "kitchen")
-        self.tater.async_synthesize.assert_awaited_once_with(IDENTIFY_TEXT)
+        self.tater.async_synthesize.assert_awaited_once_with(IDENTIFY_TEXT, device_id="kitchen")
         self.tater.store_clip.assert_called_once_with("audio/wav", b"voice audio")
         self.announce.assert_awaited_once_with(
             message=IDENTIFY_TEXT,

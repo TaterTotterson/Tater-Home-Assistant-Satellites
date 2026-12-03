@@ -296,17 +296,21 @@ class BroadcastTool(HATool):
         ]
         if not (selected or selected_other) or (ids and not ids.issubset({row["id"] for row in candidates})):
             return failure("That announcement target is unavailable. Name a connected satellite or room.")
-        clip_id = ""
+        clips = {}
+        formats = {row.device_id: self.runtime.tts_preferred_format(row.device_id) for row in selected}
         if selected:
-            content_type, audio = await self.runtime.async_synthesize(text)
+            content_type, audio = await self.runtime.async_synthesize(text, device_id=selected[0].device_id)
             if not audio:
                 return failure("Speech synthesis returned no audio; no announcement was sent.")
-            clip_id = self.runtime.store_clip(content_type, audio)
+            for preferred_format in dict.fromkeys(formats.values()):
+                mime, converted = await self.runtime.async_format_tts_audio(content_type, audio, preferred_format)
+                clips[preferred_format] = self.runtime.store_clip(mime, converted)
 
         async def announce(row):
             if not row.connected:
                 raise RuntimeError("Satellite went offline")
             base = row.server_base_url or self.runtime.manager.public_base_url()
+            clip_id = clips[formats[row.device_id]]
             await row.assist_entity.async_internal_announce(
                 message=text,
                 media_id=f"{base}/api/tater/satellite/v1/tater/audio/{clip_id}",

@@ -123,6 +123,19 @@ Diagnostics sections; additional schema sections remain available under Other
 settings. Unsaved drafts stay available while moving between these workspaces.
 Save each section to apply it to the bridge.
 
+Choose **Voice Defaults → Conversation → TTS audio format** to request **WAV**
+(the default) or **MP3** for spoken replies and generated announcements in both
+Home Assistant and Mini-Tater modes. If WAV playback buffers on your setup, try MP3. Open a satellite's
+**Audio → TTS audio format** to choose **Use global setting**, **WAV**, or **MP3**
+for that satellite. Explicit choices remain in place when the global default
+changes. Saving applies to the next speech request; no satellite firmware update
+is needed. HA Assist keeps its existing 16 kHz mono preferences. Mini-Tater asks
+compatible providers for the selected format directly and converts mismatched
+output, including Wyoming audio, with Home Assistant's FFmpeg. Matching output
+is passed through; converted clips use 16 kHz mono audio. A broadcast with mixed
+satellite preferences generates speech once and prepares one clip per format.
+Mini-Tater's provider, model, and voice settings and existing media URLs are unaffected.
+
 In a satellite's **Overview → Name & room**, edit the fields and select **Save
 name & room**. On updated Native, Echo, and ThirdReality firmware, changes are
 saved on the satellite and apply live without resetting or pairing again. You

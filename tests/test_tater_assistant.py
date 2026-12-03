@@ -662,6 +662,9 @@ class _Manager:
     async def async_save(self) -> None:
         self.saved += 1
 
+    def effective_settings(self, device_id):
+        return self.data.get("global_settings", {})
+
 
 class _Home:
     def __init__(self) -> None:
@@ -1728,7 +1731,8 @@ class MiniHydraTests(unittest.IsolatedAsyncioTestCase):
                 "continue_conversation": False,
             }
 
-        async def fake_synthesize(_text):
+        async def fake_synthesize(_text, *, device_id):
+            self.assertEqual(device_id, "satellite-1")
             return "audio/wav", b"wave"
 
         async def event_callback(name, data):

@@ -2530,6 +2530,13 @@ class TaterSatelliteManager:
         }
         if "ble_continuous_scan" in device_values and "ble_continuous_scan_mode" not in device_values:
             device_values["ble_continuous_scan_mode"] = "on" if normalize_settings(device_values)["ble_continuous_scan"] else "off"
+        if (
+            "tts_preferred_format" in device_values
+            and "tts_preferred_format_mode" not in device_values
+        ):
+            device_values["tts_preferred_format_mode"] = normalize_settings(
+                device_values, base=base
+            )["tts_preferred_format"]
         if "wake_sound_url" in device_values and text(
             device_values.get("wake_sound_url")
         ) != text(base.get("wake_sound_url")):
@@ -2810,7 +2817,7 @@ class TaterSatelliteManager:
             media_id = None
             if self.tater_assistant.settings().get("assistant_mode") == "tater":
                 content_type, audio = await self.tater_assistant.async_synthesize(
-                    _IDENTIFY_SATELLITE_TEXT
+                    _IDENTIFY_SATELLITE_TEXT, device_id=device_id,
                 )
                 if not audio:
                     raise RuntimeError("TTS returned no audio")
@@ -2819,7 +2826,7 @@ class TaterSatelliteManager:
                 media_id = f"{base_url}/api/tater/satellite/v1/tater/audio/{clip_id}"
 
             # With no media ID, Home Assistant synthesizes the message using
-            # this satellite's selected pipeline, voice and WAV output options.
+            # this satellite's selected pipeline, voice and audio format options.
             # Mini-Tater supplies its own generated clip instead. Both routes
             # use normal URL playback and wait for the satellite's result.
             await runtime.assist_entity.async_internal_announce(

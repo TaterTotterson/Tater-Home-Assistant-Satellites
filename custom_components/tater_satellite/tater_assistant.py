@@ -30,6 +30,10 @@ from .timer_tool import TIMER_TOOL_ID, TIMER_VERBA_DESCRIPTION, TimerTool
 from .scheduled_actions import SCHEDULE_TOOL_ID, SCHEDULE_DESCRIPTION, ScheduledActionsTool
 from .web_search import WEB_SEARCH_TOOL_ID, WEB_SEARCH_DESCRIPTION, WebSearchTool, sources_from_executions
 from .wake_audio import WakeCommandVadGuard
+from .tts_audio import (
+    MAX_TTS_AUDIO_BYTES, TTS_CONTENT_TYPES, async_convert_tts_audio,
+    async_read_bounded, normalize_tts_format, tts_audio_format,
+)
 from .ha_tools import (
     LIST_TOOL_ID, WEATHER_TOOL_ID, BROADCAST_TOOL_ID, MUSIC_TOOL_ID,
     LIST_DESCRIPTION, WEATHER_DESCRIPTION, BROADCAST_DESCRIPTION, MUSIC_DESCRIPTION,
@@ -2159,6 +2163,7 @@ class MiniTaterRuntime:
         self.ha_tools[WEB_SEARCH_TOOL_ID] = WebSearchTool(self)
         self._clips: dict[str, tuple[float, str, bytes]] = {}
         self._turn_lock = asyncio.Lock()
+        self._tts_conversion_slots = asyncio.Semaphore(2)
         self._structured_text_fallbacks: set[str] = set()
 
     def _execution_tools(self) -> dict[str, Any]:
@@ -3510,34 +3515,96 @@ class MiniTaterRuntime:
                     raise RuntimeError(_text(Error.from_event(event).text) or "Wyoming STT failed")
         raise RuntimeError("Wyoming STT returned no transcript")
 
-    async def async_synthesize(self, text: str) -> tuple[str, bytes]:
+    def tts_preferred_format(self, device_id: str = "") -> str:
+        """Share HA mode's live global/default resolution in Mini-Tater mode."""
+        values = (
+            self.manager.effective_settings(device_id)
+            if device_id else self.manager.data.get("global_settings", {})
+        )
+        return normalize_tts_format(values.get("tts_preferred_format"))
+
+    async def async_format_tts_audio(
+        self, content_type: str, audio: bytes, preferred_format: str,
+    ) -> tuple[str, bytes]:
+        """Keep matching provider output, converting only a mismatched container."""
+        preferred_format = normalize_tts_format(preferred_format)
+        if not audio:
+            raise RuntimeError("TTS returned no audio")
+        if len(audio) > MAX_TTS_AUDIO_BYTES:
+            raise RuntimeError("The synthesized voice response is too large")
+        if tts_audio_format(audio, content_type) != preferred_format:
+            from homeassistant.components.ffmpeg import get_ffmpeg_manager
+
+            async with self._tts_conversion_slots:
+                audio = await async_convert_tts_audio(
+                    get_ffmpeg_manager(self.hass).binary, audio, preferred_format,
+                )
+        return TTS_CONTENT_TYPES[preferred_format], audio
+
+    async def async_synthesize(
+        self, text: str, *, device_id: str = "",
+    ) -> tuple[str, bytes]:
+        preferred_format = self.tts_preferred_format(device_id)
         settings = self.settings()
         if settings["tts_provider"] == "wyoming":
-            return await self._synthesize_wyoming(text)
+            content_type, audio = await self._synthesize_wyoming(text)
+        else:
+            content_type, audio = await self._synthesize_openai(text, preferred_format)
+        return await self.async_format_tts_audio(content_type, audio, preferred_format)
+
+    async def _synthesize_openai(
+        self, text: str, preferred_format: str,
+    ) -> tuple[str, bytes]:
+        settings = self.settings()
         payload = {
             "model": settings["tts_model"] or "gpt-4o-tts",
             "input": _text(text, 12000),
             "voice": settings["tts_voice"] or "alloy",
-            "response_format": "wav",
+            "response_format": preferred_format,
         }
         api_key = settings["tts_api_key"] or settings["llm_api_key"]
         headers = {"Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         url = _endpoint(settings["tts_base_url"], "/v1/audio/speech")
-        async with self._session().post(
-            url,
-            headers=headers,
-            json=payload,
-            timeout=aiohttp.ClientTimeout(total=120),
-        ) as response:
-            if response.status >= 400:
-                detail = await self._response_error(response)
-                raise RuntimeError(f"TTS returned HTTP {response.status}: {detail or 'request failed'}")
-            audio = await response.read()
-            if len(audio) > MAX_PROVIDER_AUDIO_BYTES:
-                raise RuntimeError("The synthesized voice response is too large")
-            return "audio/wav", audio
+        # Some compatible servers implement WAV only. Retry only a format-related
+        # rejection, then convert locally; auth, rate-limit and server errors keep
+        # their normal failure behavior.
+        for response_format in (["mp3", "wav"] if preferred_format == "mp3" else ["wav"]):
+            async with self._session().post(
+                url, headers=headers, json={**payload, "response_format": response_format},
+                timeout=aiohttp.ClientTimeout(total=120),
+            ) as response:
+                if response.status >= 400:
+                    detail = await self._response_error(response)
+                    if response_format == "mp3" and response.status in {400, 415, 422}:
+                        format_error = any(token in detail.lower() for token in ("format", "mp3"))
+                        if not format_error:
+                            # FastAPI-compatible servers may identify the field
+                            # in validation metadata instead of error.message.
+                            try:
+                                error_data = await response.json()
+                            except (ValueError, aiohttp.ContentTypeError):
+                                error_data = {}
+                            if isinstance(error_data, dict):
+                                error = error_data.get("error")
+                                validation = error_data.get("detail")
+                                format_error = (
+                                    isinstance(error, dict) and error.get("param") == "response_format"
+                                ) or (
+                                    isinstance(validation, list) and any(
+                                        isinstance(item, dict) and isinstance(item.get("loc"), list)
+                                        and "response_format" in item["loc"] for item in validation
+                                    )
+                                )
+                        if format_error:
+                            continue
+                    raise RuntimeError(f"TTS returned HTTP {response.status}: {detail or 'request failed'}")
+                audio = await async_read_bounded(
+                    response.content, MAX_TTS_AUDIO_BYTES, "The synthesized voice response",
+                )
+                return response.headers.get("Content-Type", TTS_CONTENT_TYPES[response_format]), audio
+        raise RuntimeError("TTS returned no supported audio format")
 
     async def _synthesize_wyoming(self, text: str) -> tuple[str, bytes]:
         from wyoming.audio import AudioChunk, AudioStart, AudioStop
@@ -3553,6 +3620,7 @@ class MiniTaterRuntime:
         )
         audio_format = {"rate": 16000, "width": 2, "channels": 1}
         chunks: list[bytes] = []
+        size = 0
         async with AsyncTcpClient(settings["tts_wyoming_host"], settings["tts_wyoming_port"]) as client:
             await client.write_event(Synthesize(text=_text(text, 12000), voice=voice).event())
             while event := await client.read_event():
@@ -3560,7 +3628,11 @@ class MiniTaterRuntime:
                     start = AudioStart.from_event(event)
                     audio_format = {"rate": start.rate, "width": start.width, "channels": start.channels}
                 elif AudioChunk.is_type(event.type):
-                    chunks.append(AudioChunk.from_event(event).audio)
+                    chunk = AudioChunk.from_event(event).audio
+                    size += len(chunk)
+                    if size > MAX_TTS_AUDIO_BYTES - 44:
+                        raise RuntimeError("The synthesized voice response is too large")
+                    chunks.append(chunk)
                 elif AudioStop.is_type(event.type):
                     break
                 elif Error.is_type(event.type):
@@ -3669,7 +3741,7 @@ class MiniTaterRuntime:
             },
         )
         await event_callback("TTS_START", {"text": speech})
-        content_type, audio = await self.async_synthesize(speech)
+        content_type, audio = await self.async_synthesize(speech, device_id=satellite.device_id)
         clip_id = self.store_clip(content_type, audio)
         base_url = satellite.server_base_url or self.manager.public_base_url()
         url = f"{base_url}/api/tater/satellite/v1/tater/audio/{clip_id}"

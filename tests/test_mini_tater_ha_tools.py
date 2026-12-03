@@ -204,7 +204,7 @@ class HAToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["sent"], ["Kitchen"])
         self.assertEqual(result["failed"][0]["satellite"], "Office")
-        self.runtime.async_synthesize.assert_awaited_once_with("Dinner is ready")
+        self.runtime.async_synthesize.assert_awaited_once_with("Dinner is ready", device_id="sat-1")
         self.assertEqual(first.assist_entity.async_internal_announce.call_args.kwargs["message"], "Dinner is ready")
 
     async def test_unknown_broadcast_target_does_not_send_any_audio(self):
@@ -212,6 +212,30 @@ class HAToolTests(unittest.IsolatedAsyncioTestCase):
         result = await self.call("broadcast", "announce dinner in missing room", {"explicit": True, "text": "Dinner", "everywhere": False, "target_ids": ["missing"]})
         self.assertFalse(result["ok"])
         self.runtime.async_synthesize.assert_not_awaited()
+
+    async def test_mixed_broadcast_preferences_share_synthesis_but_use_distinct_format_clips(self):
+        self.manager.effective_settings = lambda device_id: {"tts_preferred_format": "wav" if device_id == "sat-1" else "mp3"}
+        speakers = [SimpleNamespace(
+            device_id=device_id, name=device_id, room="", connected=True, server_base_url="http://ha",
+            assist_entity=SimpleNamespace(entity_id=f"assist_satellite.{device_id}", async_internal_announce=AsyncMock()),
+        ) for device_id in ("sat-1", "sat-2", "sat-3")]
+        self.manager.runtimes = {row.device_id: row for row in speakers}
+        self.runtime.async_synthesize = AsyncMock(return_value=("audio/wav", b"original"))
+
+        async def format_audio(mime, audio, preferred_format):
+            self.assertEqual(audio, b"original")
+            return ("audio/wav" if preferred_format == "wav" else "audio/mpeg"), preferred_format.encode()
+
+        self.runtime.async_format_tts_audio = AsyncMock(side_effect=format_audio)
+        result = await self.call("broadcast", "announce dinner", {"explicit": True, "text": "Dinner", "everywhere": True})
+        self.assertTrue(result["ok"])
+        self.runtime.async_synthesize.assert_awaited_once_with("Dinner", device_id="sat-1")
+        self.assertEqual(self.runtime.async_format_tts_audio.await_count, 2)
+        urls = [row.assist_entity.async_internal_announce.await_args.kwargs["media_id"] for row in speakers]
+        self.assertNotEqual(urls[0], urls[1])
+        self.assertEqual(urls[1], urls[2])
+        self.assertEqual(self.runtime.clip(urls[0].rsplit("/", 1)[1]), ("audio/wav", b"wav"))
+        self.assertEqual(self.runtime.clip(urls[1].rsplit("/", 1)[1]), ("audio/mpeg", b"mp3"))
 
     async def test_new_tool_still_executes_exactly_one_locked_hydra_instruction(self):
         self.services.available.add(("todo", "add_item"))

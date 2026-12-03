@@ -109,14 +109,21 @@ class TaterAssistSatellite(assist_satellite.AssistSatelliteEntity):
         self._conversation_display = ConversationDisplayState(runtime.device_id)
         self._wake_preroll_gate = WakePrerollGate()
         self._wake_command_vad_guard = WakeCommandVadGuard()
-        self._attr_tts_options = {
-            tts.ATTR_PREFERRED_FORMAT: "wav",
+        runtime.assist_entity = self
+        runtime.manager.attach_entity(runtime, self)
+
+    @property
+    def tts_options(self) -> dict[str, Any]:
+        """Resolve this satellite's current preference for each HA TTS request."""
+        preferred_format = self.runtime.effective_settings().get("tts_preferred_format", "wav")
+        if preferred_format not in ("wav", "mp3"):
+            preferred_format = "wav"
+        return {
+            tts.ATTR_PREFERRED_FORMAT: preferred_format,
             tts.ATTR_PREFERRED_SAMPLE_RATE: 16000,
             tts.ATTR_PREFERRED_SAMPLE_CHANNELS: 1,
             tts.ATTR_PREFERRED_SAMPLE_BYTES: 2,
         }
-        runtime.assist_entity = self
-        runtime.manager.attach_entity(runtime, self)
 
     @property
     def available(self) -> bool:

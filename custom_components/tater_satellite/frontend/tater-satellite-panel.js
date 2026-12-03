@@ -17,6 +17,7 @@ const VOICE_DEFAULT_SETTING_KEYS = new Set([
   "wake_sound_url",
   "wake_sound_asset_id",
   "muted",
+  "tts_preferred_format",
   "continued_chat",
   "barge_in_enabled",
   "aec_enabled",
@@ -60,7 +61,7 @@ const VISION_SETTING_KEYS = new Set(["vision_provider", "vision_base_url", "visi
 const DEVICE_SETTING_GROUPS = [
   { id: "voice", label: "Voice", sections: ["audio"] },
   { id: "wake", label: "Wake", sections: ["wake", "wake_sound", "feedback", "verifier"] },
-  { id: "audio", label: "Audio", sections: ["audio_output", "output_chain"] },
+  { id: "audio", label: "Audio", sections: ["tts_playback", "audio_output", "output_chain"] },
   { id: "display", label: "Display & lights", sections: ["display", "led"] },
   { id: "quiet", label: "Quiet hours", sections: ["dnd"] },
   { id: "diagnostics", label: "Diagnostics", sections: ["diagnostics"] },

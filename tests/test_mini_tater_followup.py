@@ -48,6 +48,7 @@ class MiniTaterFollowupTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.runtime._chat.await_args.kwargs["tools"])
         self.assertEqual(self.runtime._chat.await_args.kwargs["role"], "hermes")
         self.assertEqual([name for name, _ in self.events][-3:], ["TTS_START", "TTS_END", "RUN_END"])
+        self.runtime.async_synthesize.assert_awaited_once_with("Which room should I use?", device_id="sat-1")
         self.events.clear()
         await self.voice(intent["conversation_id"])
         self.assertEqual(self.runtime.async_process_text.await_args.kwargs["conversation_id"], "conversation-1")

@@ -54,6 +54,14 @@ bridge's device link does not resolve that separate upstream behavior. See
 
 Available features depend on the satellite's hardware and firmware.
 
+In both Home Assistant and Mini-Tater modes, **Voice Defaults → Conversation → TTS audio format**
+selects **WAV** (the default) or **MP3**. Each satellite's **Audio → TTS audio
+format** can use the global setting or override it. Try MP3 if WAV playback
+buffers. Saved choices apply to the next spoken reply or generated announcement,
+without a satellite firmware update. Mini-Tater requests the selected format
+from its TTS provider and uses Home Assistant's FFmpeg to convert when needed,
+including Wyoming audio. Its provider, model, and voice choices stay separate.
+
 ## Get started
 
 ### 1. Check the requirements

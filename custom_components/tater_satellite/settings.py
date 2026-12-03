@@ -90,6 +90,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "barge_in_enabled": False,
     "volume_percent": 80,
     "muted": False,
+    "tts_preferred_format": "wav",
+    "tts_preferred_format_mode": "inherit",
     "audio_output_mode": "auto",
     "eq_preset": "warm",
     "eq_band_125": 3.0,
@@ -328,6 +330,7 @@ VOICE_DEFAULT_SETTING_KEYS = {
     "wake_sound_url",
     "wake_sound_asset_id",
     "muted",
+    "tts_preferred_format",
     "continued_chat",
     "barge_in_enabled",
     "aec_enabled",
@@ -874,6 +877,17 @@ SETTINGS_SCHEMA: list[dict[str, Any]] = [
              "options": [{"value": "inherit", "label": "Use global setting"}, {"value": "on", "label": "On"}, {"value": "off", "label": "Off"}],
              "description": "Listen for Bluetooth sensor updates, pausing during voice activity. May affect voice response performance."},
 
+            {
+                "key": "tts_preferred_format",
+                "label": "TTS audio format",
+                "type": "select",
+                "scopes": ["global"],
+                "options": [
+                    {"value": "wav", "label": "WAV"},
+                    {"value": "mp3", "label": "MP3"},
+                ],
+                "description": "Audio format for spoken replies and announcements in Home Assistant and Mini-Tater modes. Try MP3 if WAV playback buffers.",
+            },
             {"key": "muted", "label": "Mute microphone", "type": "boolean"},
             {
                 "key": "continued_chat",
@@ -911,6 +925,25 @@ SETTINGS_SCHEMA: list[dict[str, Any]] = [
                 "max": 220,
                 "step": 5,
                 "show_when": {"key": "aec_enabled", "equals": True},
+            },
+        ],
+    },
+    {
+        "section": "tts_playback",
+        "title": "Speech playback",
+        "scopes": ["device"],
+        "description": "Audio format for spoken replies and announcements in Home Assistant and Mini-Tater modes.",
+        "fields": [
+            {
+                "key": "tts_preferred_format_mode",
+                "label": "TTS audio format",
+                "type": "select",
+                "options": [
+                    {"value": "inherit", "label": "Use global setting"},
+                    {"value": "wav", "label": "WAV"},
+                    {"value": "mp3", "label": "MP3"},
+                ],
+                "description": "Use the global preference or choose a format for this satellite. Try MP3 if WAV playback buffers.",
             },
         ],
     },
@@ -1330,6 +1363,8 @@ SETTINGS_SCHEMA: list[dict[str, Any]] = [
 
 _ALLOWED = {
     "ble_continuous_scan_mode": {"inherit", "on", "off"},
+    "tts_preferred_format": {"wav", "mp3"},
+    "tts_preferred_format_mode": {"inherit", "wav", "mp3"},
     "activation_mode": {"wake_word", "push_to_talk", "both"},
     "eq_preset": {*EQ_PRESETS, "manual"},
     "wake_engine": {"micro_wake_word", "button", "off"},
@@ -1904,6 +1939,10 @@ def merged_settings(
     result = normalize_settings({**base_values, **override_values})
     mode = result["ble_continuous_scan_mode"]
     result["ble_continuous_scan"] = global_values["ble_continuous_scan"] if mode == "inherit" else mode == "on"
+    tts_mode = result["tts_preferred_format_mode"]
+    result["tts_preferred_format"] = (
+        global_values["tts_preferred_format"] if tts_mode == "inherit" else tts_mode
+    )
     return result
 
 

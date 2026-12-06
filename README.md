@@ -62,6 +62,13 @@ without a satellite firmware update. Mini-Tater requests the selected format
 from its TTS provider and uses Home Assistant's FFmpeg to convert when needed,
 including Wyoming audio. Its provider, model, and voice choices stay separate.
 
+Open a satellite's **Audio → Reply playback** to choose **This satellite**
+(the default) or a compatible Home Assistant media player for its spoken
+conversation replies. This works in both assistant modes and applies on the
+next voice turn. The player must support audio URLs and reach Home Assistant.
+Follow-up listening resumes on the original satellite after the reply finishes.
+No satellite firmware update is required.
+
 ## Get started
 
 ### 1. Check the requirements

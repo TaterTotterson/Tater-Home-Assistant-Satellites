@@ -106,6 +106,7 @@ class HttpAdminTests(unittest.IsolatedAsyncioTestCase):
                 "TrainerPublishView",
                 "TrainerRemoteUnlinkView",
                 "AssetFileView",
+                "LegacyWakeBundleView",
                 "FirmwareFileView",
                 "IntercomClipView",
             },

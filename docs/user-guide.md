@@ -136,6 +136,20 @@ is passed through; converted clips use 16 kHz mono audio. A broadcast with mixed
 satellite preferences generates speech once and prepares one clip per format.
 Mini-Tater's provider, model, and voice settings and existing media URLs are unaffected.
 
+Each satellite's **Audio → Reply playback** selects **This satellite** (the
+default) or a Home Assistant media player for spoken conversation replies in
+either assistant mode. Choose a player that can play WAV/MP3 audio URLs and
+access your Home Assistant server. The original satellite handles the microphone,
+wake word and conversation display. A follow-up question reopens that satellite's
+microphone after external playback completes, using its existing firmware.
+
+The bridge observes the selected player's playback state and uses the reply's
+audio duration as a bounded fallback for announcement players that do not report
+completion. These players can have a short extra delay before follow-up listening.
+Replies to the same player are queued. An unavailable player reports an error
+on the originating satellite's diagnostics; choose **This satellite** to return
+to local replies. Existing configurations use the satellite's own speaker.
+
 In a satellite's **Overview → Name & room**, edit the fields and select **Save
 name & room**. On updated Native, Echo, and ThirdReality firmware, changes are
 saved on the satellite and apply live without resetting or pairing again. You

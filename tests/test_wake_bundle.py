@@ -230,6 +230,18 @@ class WakeBundleTests(unittest.TestCase):
         self.assertEqual(result["oww_model_revision"], revision)
         self.assertEqual(result["nww_model_revision"], revision)
 
+    def test_verifier_availability_requires_a_profile_matched_to_the_detector(self) -> None:
+        payload = self.schema_four_payload()
+        payload["wake_verifier"] = {
+            "type": "phone_path_verifier", "version": 1, "model": "hey.verifier.json",
+            "model_sha256": "e" * 64, "model_size_bytes": 24576,
+            "detector_sha256": "a" * 64, "acoustic_sha256": "f" * 64,
+        }
+        url = "https://example.test/hey_tater.wake-bundle.json"
+        self.assertTrue(wake_bundle.parse_wake_bundle(payload, url, b"bundle")["bundle_has_verifier"])
+        payload["wake_verifier"]["detector_sha256"] = "b" * 64
+        self.assertFalse(wake_bundle.parse_wake_bundle(payload, url, b"bundle")["bundle_has_verifier"])
+
     def test_boundary_only_bundle_change_invalidates_all_engine_caches(self) -> None:
         payload = self.schema_four_payload()
         first = wake_bundle.parse_wake_bundle(
@@ -253,10 +265,16 @@ class WakeBundleTests(unittest.TestCase):
         self.assertNotEqual(
             first["nww_model_revision"], second["nww_model_revision"]
         )
-        self.assertEqual(
-            second["wake_boundary_model_revision"],
-            "e" * 64,
-        )
+        self.assertEqual(second["wake_boundary_model_revision"], "e" * 64)
+
+    def test_github_file_link_resolves_bundle_and_legacy_references(self) -> None:
+        source = wake_bundle.normalize_wake_json_url("https://github.com/owner/repo/blob/main/wakes/hey_tater.wake-bundle.json#L3")
+        self.assertEqual(source, "https://raw.githubusercontent.com/owner/repo/main/wakes/hey_tater.wake-bundle.json")
+        payload = self.schema_four_payload()
+        payload["micro_wake_word"].pop("manifest", None)
+        result = wake_bundle.parse_wake_bundle(payload, source, b"github")
+        self.assertEqual(result["bundle_url"], source)
+        self.assertEqual(result["legacy_manifest"]["model"], "https://raw.githubusercontent.com/owner/repo/main/wakes/hey_tater.tflite")
 
     def test_schema_four_rejects_an_invalid_boundary_contract(self) -> None:
         payload = self.schema_four_payload()

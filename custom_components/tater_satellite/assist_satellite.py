@@ -25,6 +25,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .conversation_display import ConversationDisplayState
 from .manager import SatelliteRuntime, TaterSatelliteManager
+from .reply_playback import ExternalReply, LOCAL_REPLY, followup_marker
 from .timers import timer_event_command
 from .wake_audio import WakeCommandVadGuard, WakePrerollGate
 from .wake_arbitration import WakeCandidate
@@ -103,6 +104,9 @@ class TaterAssistSatellite(assist_satellite.AssistSatelliteEntity):
         self._wake_candidate: WakeCandidate | None = None
         self._accept_audio = False
         self._response_playback_pending = False
+        self._external_reply: ExternalReply | None = None
+        self._reply_playback_target = LOCAL_REPLY
+        self._reply_intent: dict[str, Any] = {}
         self._arbitration_audio = bytearray()
         self._arbitration_buffer_full = False
         self._pipeline_event_lock = asyncio.Lock()
@@ -388,6 +392,8 @@ class TaterAssistSatellite(assist_satellite.AssistSatelliteEntity):
     async def async_device_voice_start(self, payload: dict[str, Any]) -> bool:
         """Start an Assist run requested by firmware."""
         await self.async_device_voice_stop({"abort": True})
+        self._reply_playback_target = self.manager.reply_playback.target_for(self.runtime)
+        self._reply_intent = {}
         self.runtime.reset_audio()
         audio_format = (
             payload.get("audio_format")
@@ -482,6 +488,12 @@ class TaterAssistSatellite(assist_satellite.AssistSatelliteEntity):
                 self._queue_command_audio(chunk)
         self.runtime.finish_audio()
         if abort:
+            external = self._external_reply
+            self._external_reply = None
+            if external is not None and external.task is not None:
+                external.task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await external.task
             self._accept_audio = False
             self._arbitration_audio.clear()
             with contextlib.suppress(Exception):
@@ -567,8 +579,31 @@ class TaterAssistSatellite(assist_satellite.AssistSatelliteEntity):
         async with self._pipeline_event_lock:
             if candidate is not self._wake_candidate:
                 return
+            external_target = self._reply_playback_target != LOCAL_REPLY
+            if event_name == "RUN_END" and self._external_reply is not None:
+                self._accept_audio = False
+                self.runtime.finish_audio()
+                self._external_reply.run_ended.set()
+                return
+            if event_name == "ERROR" and self._external_reply is not None:
+                external = self._external_reply
+                self._external_reply = None
+                if external.task is not None:
+                    external.task.cancel()
+                self._response_playback_pending = False
+            firmware_data = data
+            if event_name == "INTENT_END" and external_target:
+                self._reply_intent = dict(data)
+                if self._external_reply is not None:
+                    # Streaming HA TTS can start before the final intent result.
+                    self._external_reply.intent = dict(data)
+                # Only arm the device's follow-up after the external player ends.
+                firmware_data = {**data, "continue_conversation": False}
+            elif event_name == "TTS_END" and external_target:
+                # Some firmware consumes the TTS URL directly from voice.event.
+                firmware_data = {key: value for key, value in data.items() if key != "url"}
             await self.runtime.async_send(
-                "voice.event", {"event": event_name, "data": data}
+                "voice.event", {"event": event_name, "data": firmware_data}
             )
             state = _STATE_BY_EVENT.get(event_name)
             if state:
@@ -587,22 +622,91 @@ class TaterAssistSatellite(assist_satellite.AssistSatelliteEntity):
                 self.runtime.finish_audio()
             if event_name == "TTS_END" and data.get("url"):
                 self._response_playback_pending = True
-                sent = await self.runtime.async_send(
-                    "play.url",
-                    {"url": data["url"], "tts_kind": "response"},
-                )
-                if not sent:
-                    self.voice_playback_finished()
-                # The firmware starts playback from its WebSocket receive
-                # callback and immediately sends a playback-started log. Leave
-                # that callback a small window to release the client lock
-                # before the independently scheduled RUN_END event is sent.
-                await asyncio.sleep(_PLAYBACK_COMMAND_SETTLE_SECONDS)
+                if external_target:
+                    if self._external_reply is None:
+                        external = ExternalReply(
+                            candidate, self._reply_playback_target, str(data["url"]),
+                            dict(self._reply_intent),
+                        )
+                        self._external_reply = external
+                        external.task = self.config_entry.async_create_background_task(
+                            self.hass, self._async_external_reply(external),
+                            f"tater_external_reply_{self.runtime.device_id}",
+                        )
+                else:
+                    sent = await self.runtime.async_send(
+                        "play.url",
+                        {"url": data["url"], "tts_kind": "response"},
+                    )
+                    if not sent:
+                        self.voice_playback_finished()
+                    # Let the firmware's playback-start callback release its
+                    # client lock before the independently scheduled RUN_END.
+                    await asyncio.sleep(_PLAYBACK_COMMAND_SETTLE_SECONDS)
             if event_name in {"RUN_END", "ERROR"}:
                 self._accept_audio = False
                 self.runtime.finish_audio()
                 if not self._response_playback_pending and candidate is not None:
                     self.manager.wake_arbitrator.release(candidate)
+
+    async def _async_external_reply(self, external: ExternalReply) -> None:
+        error = ""
+        try:
+            await self.manager.reply_playback.async_play(
+                self.runtime, external.target, external.url,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:
+            error = str(err) or type(err).__name__
+        # A very short reply or an early player error can finish before HA's
+        # independent RUN_END callback. Finish the old run before reopening.
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(external.run_ended.wait(), timeout=1)
+        await self._async_finish_external_reply(external, error)
+
+    async def _async_finish_external_reply(self, external: ExternalReply, error: str) -> None:
+        async with self._pipeline_event_lock:
+            if self._external_reply is not external or external.candidate is not self._wake_candidate:
+                return
+            marker_queued = False
+            if not error and self.runtime.connected:
+                intent = external.intent
+                if intent.get("continue_conversation") and intent.get("conversation_id"):
+                    try:
+                        clip_id = self.manager.tater_assistant.store_clip("audio/wav", followup_marker())
+                        base = self.runtime.server_base_url or self.manager.public_base_url()
+                        await self.runtime.async_send("voice.event", {"event": "INTENT_END", "data": intent})
+                        marker_queued = await self.runtime.async_send("play.url", {
+                            "url": f"{base}/api/tater/satellite/v1/tater/audio/{clip_id}",
+                            "tts_kind": "response",
+                        })
+                        if marker_queued:
+                            await asyncio.sleep(_PLAYBACK_COMMAND_SETTLE_SECONDS)
+                        else:
+                            error = "Could not resume listening on the satellite"
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as err:
+                        error = str(err) or type(err).__name__
+            if error:
+                self.runtime.last_error = f"Reply playback failed: {error}"
+                self.runtime.add_log("error", self.runtime.last_error, kind="reply.playback")
+                await self.runtime.async_send("voice.event", {
+                    "event": "ERROR", "data": {"code": "reply_playback_failed", "message": self.runtime.last_error},
+                })
+            await self.runtime.async_send("voice.event", {"event": "RUN_END", "data": {}})
+            display = self._conversation_display.pipeline_event("RUN_END", {})
+            if display is not None and self.runtime.capabilities.get("screen"):
+                await self.runtime.async_send("display.conversation", display)
+            if not marker_queued:
+                await self.runtime.async_send("state", {"state": "idle", "event": "RUN_END"})
+                self.voice_playback_finished()
+                with contextlib.suppress(Exception):
+                    self.tts_response_finished()
+            # A queued marker uses the existing firmware completion callback to
+            # release arbitration and return HA to idle, without speaking locally.
+            self._external_reply = None
 
     async def _play_announcement_parts(
         self,

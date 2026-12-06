@@ -39,6 +39,7 @@ from homeassistant.util import slugify
 
 from .const import (
     DOMAIN,
+    API_BASE_PATH,
     MAX_AUDIO_QUEUE_CHUNKS,
     MAX_TEXT_MESSAGE_BYTES,
     PAIRING_CODE_TTL_SECONDS,
@@ -59,6 +60,7 @@ from .firmware import FirmwareCatalog, board_manifest_key, version_tuple
 from .intercom import TaterIntercomCoordinator, is_intercom_request
 from .identity import identity_text
 from .media import TaterMediaCoordinator
+from .reply_playback import ReplyPlayback
 from .network import network_snapshot
 from .ota import OTA_VERIFY_TIMEOUT_SECONDS, OtaState
 from .pairing import (
@@ -111,7 +113,7 @@ from .wake_arbitration import (
     WakeArbitrator,
     normalize_settings as normalize_arbitration_settings,
 )
-from .wake_bundle import parse_wake_bundle
+from .wake_bundle import normalize_wake_json_url, parse_wake_bundle
 from .wake_verifier import (
     async_verify_packet,
     normalize_phrase,
@@ -314,6 +316,64 @@ def _as_int(value: Any) -> int:
         return int(float(value))
     except (TypeError, ValueError):
         return 0
+
+
+def _room_verifier_snapshot(wake_engine: dict[str, Any], connected: bool) -> dict[str, Any] | None:
+    """Read the satellite's on-device verifier counters independently of STT."""
+    report = wake_engine.get("room_verifier")
+    if not isinstance(report, dict) or not report:
+        return None
+
+    def count(key: str) -> int:
+        value = report.get(key)
+        return max(0, value) if type(value) is int else 0
+
+    def measurement(key: str) -> float | int | None:
+        value = report.get(key)
+        return value if type(value) in (int, float) and float("-inf") < value < float("inf") else None
+
+    mode = report.get("mode")
+    mode = mode if mode in ("off", "observe", "enforce") else None
+    observed = count("observed")
+    rejected = min(observed, count("would_reject"))
+    failures = count("failures")
+    if mode == "off":
+        last_score = threshold = last_ms = None
+    else:
+        last_score = measurement("last_score") if observed else None
+        threshold = measurement("threshold")
+        last_ms = measurement("last_ms") if observed else None
+    last_result = None
+    if last_score is not None and threshold is not None:
+        rejected_last = last_score < threshold
+        if mode == "enforce":
+            last_result = "Rejected" if rejected_last else "Accepted"
+        else:
+            last_result = "Would reject" if rejected_last else "Would accept"
+
+    if not connected:
+        status = "Offline"
+    elif mode == "off":
+        status = "Off"
+    elif report.get("ready") is True:
+        status = {"observe": "Observe", "enforce": "Enforcing"}.get(mode, "Ready")
+    else:
+        status = "Unavailable" if failures else "Starting"
+
+    return {
+        "mode": mode,
+        "status": status,
+        "observed": observed,
+        "would_accept": observed - rejected,
+        "would_reject": rejected,
+        "skipped": count("skipped"),
+        "failures": failures,
+        "arena_bytes": count("arena_bytes"),
+        "last_result": last_result,
+        "last_score": last_score,
+        "threshold": threshold,
+        "last_ms": last_ms if last_ms is not None and last_ms >= 0 else None,
+    }
 
 
 def _trainer_capture_snapshot(status: dict[str, Any]) -> dict[str, Any]:
@@ -819,6 +879,7 @@ class SatelliteRuntime:
             "media_session": dict(self.media_session),
             "intercom": self.manager.intercom.device_snapshot(self),
             "trainer_capture": _trainer_capture_snapshot(status),
+            "room_verifier": _room_verifier_snapshot(wake_engine, self.connected),
             "wake_verifier": {
                 "supported": (
                     "wake_verifier_mode" in live
@@ -880,6 +941,7 @@ class TaterSatelliteManager:
         self.wake_word_catalog = WakeWordCatalog(async_get_clientsession(hass))
         self.trainer = TrainerLinkManager(self)
         self.media = TaterMediaCoordinator(self)
+        self.reply_playback = ReplyPlayback(self)
         self.intercom = TaterIntercomCoordinator(self)
         self.sat_chat = TaterSatChatCoordinator(self)
         self.display_panels = TaterDisplayPanelCoordinator(self)
@@ -1740,6 +1802,18 @@ class TaterSatelliteManager:
             local_time_seconds=local_time_seconds,
             utc_offset_seconds=_local_utc_offset_seconds(),
         )
+        legacy_bundle = self.data.get("wake_bundle_legacy_manifest")
+        if (
+            isinstance(legacy_bundle, dict)
+            and text(legacy_bundle.get("token"))
+            and not model_asset
+            and base_url
+            and payload.get("wake_word") == "custom_url"
+            and payload.get("wake_word_url") == settings.get("wake_bundle_manifest_url")
+            and payload.get("wake_model_revision") == legacy_bundle.get("revision")
+        ):
+            token = legacy_bundle["token"]
+            payload["wake_word_url"] = f"{base_url.rstrip('/')}{API_BASE_PATH}/wake-package/{token}/manifest.json"
         payload["output_channel_mode"] = self.media.output_channel_mode(device_id)
         if runtime is not None and runtime.capabilities.get("wake_audio_streaming_version") == 1:
             payload["wake_audio_streaming"] = True
@@ -1749,6 +1823,27 @@ class TaterSatelliteManager:
             payload["wake_audio_streaming"] = True
             payload["wake_audio_streaming_version"] = runtime.capabilities["wake_audio_streaming_version"]
         return payload
+
+    def _remember_legacy_bundle(self, profile: dict[str, Any] | None) -> None:
+        profile = profile or {}
+        manifest = profile.get("legacy_manifest")
+        revision = profile.get("wake_model_revision")
+        if not isinstance(manifest, dict) or not revision:
+            self.data.pop("wake_bundle_legacy_manifest", None)
+            return
+        current = self.data.get("wake_bundle_legacy_manifest")
+        if not isinstance(current, dict) or current.get("revision") != revision or current.get("manifest") != manifest:
+            self.data["wake_bundle_legacy_manifest"] = {
+                "manifest": manifest, "revision": revision, "token": secrets.token_urlsafe(24),
+            }
+
+    def legacy_wake_bundle_manifest(self, token: str) -> dict[str, Any] | None:
+        row = self.data.get("wake_bundle_legacy_manifest")
+        if isinstance(row, dict) and token and token.isascii() and hmac.compare_digest(text(row.get("token")), token):
+            manifest = row.get("manifest")
+            if isinstance(manifest, dict):
+                return manifest
+        return None
 
     async def async_push_display_clock(self, runtime: SatelliteRuntime) -> bool:
         """Send Home Assistant's local clock to an Echo screen satellite."""
@@ -1893,18 +1988,25 @@ class TaterSatelliteManager:
         *,
         required_engine: str = "",
         nww_architecture: str = "cnn",
+        allow_legacy: bool = False,
     ) -> dict[str, Any]:
-        """Validate a trainer bundle and resolve its runtime profiles."""
-        url = text(bundle_url)
-        if not url.startswith(("http://", "https://")):
-            raise ValueError("The wake bundle URL must start with http:// or https://.")
+        """Read a wake bundle, or a legacy MWW manifest in MWW mode."""
+        url = normalize_wake_json_url(bundle_url)
         session = async_get_clientsession(self.hass)
+        resolved = url
         try:
             async with asyncio.timeout(8):
                 async with session.get(url) as response:
                     response.raise_for_status()
-                    raw = await response.content.read(256 * 1024 + 1)
+                    try:
+                        raw = await response.content.readexactly(256 * 1024 + 1)
+                    except asyncio.IncompleteReadError as err:
+                        raw = err.partial
+                    resolved = normalize_wake_json_url(str(getattr(response, "url", url)))
         except Exception as err:  # noqa: BLE001
+            if allow_legacy and not url.split("?", 1)[0].lower().endswith(".wake-bundle.json"):
+                # Keep legacy manifests usable when only the satellite can reach their host.
+                return {"manifest_url": url}
             raise ValueError(
                 f"Could not read the Tater wake bundle: {type(err).__name__}"
             ) from err
@@ -1914,9 +2016,17 @@ class TaterSatelliteManager:
             payload = json.loads(raw)
         except (UnicodeDecodeError, json.JSONDecodeError) as err:
             raise ValueError("The Tater wake bundle is not valid JSON.") from err
+        if allow_legacy and isinstance(payload, dict) and payload.get("type") != "tater_wake_word_bundle":
+            if not text(payload.get("model") or payload.get("model_url")):
+                raise ValueError("The wake JSON does not contain a microWakeWord model.")
+            return {
+                "manifest_url": resolved,
+                "wake_word": text(payload.get("wake_word") or payload.get("label")),
+                "wake_model_revision": hashlib.sha256(raw).hexdigest(),
+            }
         profile = parse_wake_bundle(
             payload,
-            url,
+            resolved,
             bytes(raw),
             required_engine=required_engine,
             nww_architecture=nww_architecture,
@@ -1928,6 +2038,20 @@ class TaterSatelliteManager:
                 )
             )
         return profile
+
+    async def async_preview_wake_model(self, url: str) -> dict[str, Any]:
+        """Read model capabilities without saving or applying satellite settings."""
+        profile = await self._async_wake_bundle(url, required_engine="mww", allow_legacy=True)
+        if not profile.get("wake_model_revision"):
+            raise ValueError("The bridge could not read this wake JSON.")
+        architectures = text(profile.get("nww_available_architectures"))
+        return {
+            "name": profile.get("wake_word") or "Custom wake model",
+            "oww": bool(profile.get("bundle_has_oww")),
+            "nww_architectures": architectures.split(",") if architectures else [],
+            "boundary": bool(profile.get("wake_boundary_available")),
+            "verifier": bool(profile.get("bundle_has_verifier")),
+        }
 
     async def _async_mww_profile_from_url(self, manifest_url: str) -> dict[str, Any]:
         """Read calibration omitted by legacy schema-v1 wake bundles."""
@@ -2059,7 +2183,7 @@ class TaterSatelliteManager:
                     required_engine=companion_engine,
                     nww_architecture=architecture,
                 )
-                incoming["oww_wake_word_url"] = oww_url
+                incoming["oww_wake_word_url"] = bundle_profile["bundle_url"]
                 incoming.update(
                     {
                         key: value
@@ -2092,6 +2216,7 @@ class TaterSatelliteManager:
                         "nww_model_revision": "",
                         "nww_available_architectures": "cnn,gru",
                         "wake_bundle_schema_version": 0,
+                        "wake_bundle_manifest_url": "",
                         "wake_boundary_available": False,
                         "wake_boundary_threshold": 0.0,
                         "wake_boundary_model_revision": "",
@@ -2116,36 +2241,6 @@ class TaterSatelliteManager:
                         },
                     }
                 )
-        elif (
-            text(incoming.get("wake_word", current.get("wake_word"))).lower()
-            == "custom_url"
-            and text(
-                incoming.get("wake_word_url", current.get("wake_word_url"))
-            ).split("?", 1)[0].lower().endswith(".wake-bundle.json")
-        ):
-            bundle_url = text(
-                incoming.get("wake_word_url", current.get("wake_word_url"))
-            )
-            bundle_profile = await self._async_wake_bundle(
-                bundle_url,
-                required_engine="mww",
-            )
-            incoming.update(
-                {
-                    key: value
-                    for key, value in bundle_profile.items()
-                    if key in WAKE_FAMILY_SETTING_KEYS
-                }
-            )
-            incoming.update(
-                {
-                    "wake_word": "custom_url",
-                    "wake_word_url": bundle_profile["manifest_url"],
-                    "wake_model_asset_id": "",
-                    "oww_wake_word": "custom_url",
-                    "oww_wake_word_url": bundle_url,
-                }
-            )
         else:
             selected_source = text(
                 incoming.get("wake_word", current.get("wake_word"))
@@ -2153,13 +2248,33 @@ class TaterSatelliteManager:
             incoming.update(
                 {
                     "wake_bundle_schema_version": 0,
+                    "wake_bundle_manifest_url": "",
                     "wake_boundary_available": False,
                     "wake_boundary_threshold": 0.0,
                     "wake_boundary_model_revision": "",
                     "wake_boundary_model_size_bytes": 0,
                 }
             )
-            if selected_source != "custom_url":
+            selected_url = text(incoming.get("wake_word_url", current.get("wake_word_url")))
+            if (
+                selected_source == "custom_url" and selected_url
+                and not text(incoming.get("wake_model_asset_id", current.get("wake_model_asset_id")))
+            ):
+                if (
+                    selected_url == text(current.get("wake_word_url"))
+                    and current.get("wake_bundle_schema_version")
+                    and text(current.get("oww_wake_word_url"))
+                ):
+                    selected_url = text(current["oww_wake_word_url"])
+                bundle_profile = await self._async_wake_bundle(selected_url, required_engine="mww", allow_legacy=True)
+                incoming.update({key: value for key, value in bundle_profile.items() if key in WAKE_FAMILY_SETTING_KEYS})
+                incoming["wake_word"] = "custom_url"
+                if bundle_profile.get("bundle_url"):
+                    bundle_url = bundle_profile["bundle_url"]
+                    incoming.update({"wake_word_url": bundle_url, "oww_wake_word": "custom_url", "oww_wake_word_url": bundle_url})
+                else:
+                    incoming["wake_word_url"] = bundle_profile["manifest_url"]
+            elif selected_source != "custom_url":
                 incoming.update(
                     {
                         key: DEFAULT_SETTINGS[key]
@@ -2194,6 +2309,7 @@ class TaterSatelliteManager:
             base=normalize_settings(self.data.get("global_settings")),
         )
         self.data[_UNIFIED_WAKE_SETTINGS_MIGRATION_KEY] = True
+        self._remember_legacy_bundle(bundle_profile)
 
         verifier_phrase = ""
         verifier_phrase_url = ""
@@ -2388,15 +2504,10 @@ class TaterSatelliteManager:
         wake_word_url: str,
     ) -> dict[str, Any]:
         """Make a trainer-published wake word authoritative for every satellite."""
-        bundle_profile: dict[str, Any] = {}
         bundle_url = text(wake_word_url)
-        firmware_url = bundle_url
-        if bundle_url.split("?", 1)[0].lower().endswith(".wake-bundle.json"):
-            bundle_profile = await self._async_wake_bundle(
-                bundle_url,
-                required_engine="mww",
-            )
-            firmware_url = text(bundle_profile.get("manifest_url"))
+        bundle_profile = await self._async_wake_bundle(bundle_url, required_engine="mww", allow_legacy=True)
+        bundle_url = text(bundle_profile.get("bundle_url"))
+        firmware_url = bundle_url or text(bundle_profile.get("manifest_url"))
         revision = text(bundle_profile.get("wake_model_revision")) or secrets.token_hex(
             16
         )
@@ -2405,6 +2516,15 @@ class TaterSatelliteManager:
             for key, value in bundle_profile.items()
             if key in WAKE_FAMILY_SETTING_KEYS
         }
+        if not bundle_url:
+            profile_settings.update({
+                "wake_bundle_schema_version": 0,
+                "wake_bundle_manifest_url": "",
+                "wake_boundary_available": False,
+                "wake_boundary_threshold": 0.0,
+                "wake_boundary_model_revision": "",
+                "wake_boundary_model_size_bytes": 0,
+            })
         current = normalize_settings(self.data.get("global_settings"))
         self.data["global_settings"] = normalize_settings(
             {
@@ -2415,7 +2535,7 @@ class TaterSatelliteManager:
                 "wake_model_revision": revision,
                 "wake_model_asset_id": "",
                 "wake_verifier_phrase": wake_word,
-                "wake_verifier_phrase_url": bundle_url,
+                "wake_verifier_phrase_url": firmware_url,
             }
         )
         families = self.data.setdefault("wake_family_settings", {})
@@ -2429,8 +2549,8 @@ class TaterSatelliteManager:
                 "wake_word_url": firmware_url,
                 "wake_model_revision": revision,
                 "wake_model_asset_id": "",
-                "oww_wake_word": "custom_url" if bundle_profile else "hey_tater",
-                "oww_wake_word_url": bundle_url if bundle_profile else "",
+                "oww_wake_word": "custom_url" if bundle_url else "hey_tater",
+                "oww_wake_word_url": bundle_url,
             },
             base=self.data["global_settings"],
         )
@@ -2441,6 +2561,7 @@ class TaterSatelliteManager:
             base=self.data["global_settings"],
         )
         self.data[_UNIFIED_WAKE_SETTINGS_MIGRATION_KEY] = True
+        self._remember_legacy_bundle(bundle_profile)
         wake_override_keys = {
             "wake_word",
             "wake_word_url",
@@ -2497,6 +2618,8 @@ class TaterSatelliteManager:
                     field["options"] = (
                         self.display_panels.room_temperature_field_options()
                     )
+                elif field.get("key") == "reply_playback_target":
+                    field["options"] = self.reply_playback.options()
         return schema
 
     async def async_set_device_settings(
@@ -2522,6 +2645,11 @@ class TaterSatelliteManager:
             if key not in SHARED_WAKE_MODEL_SETTING_KEYS
         }
         base = self.effective_settings(device_id)
+        if "reply_playback_target" in values:
+            values = {
+                **values,
+                "reply_playback_target": self.reply_playback.validate_target(values["reply_playback_target"]),
+            }
         device_values = {
             key: value
             for key, value in values.items()

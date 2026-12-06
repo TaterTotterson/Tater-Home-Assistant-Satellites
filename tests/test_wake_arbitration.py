@@ -269,6 +269,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             _ARBITRATION_BUFFER_BYTES=256 * 1024,
             PipelineStage=SimpleNamespace(STT="stt", TTS="tts"),
             WakeCommandVadGuard=audio.WakeCommandVadGuard,
+            LOCAL_REPLY="device",
         )
 
     async def asyncTearDown(self):
@@ -306,6 +307,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         entity.runtime = runtime
         entity.hass = object()
         entity.manager = SimpleNamespace(
+            reply_playback=SimpleNamespace(target_for=lambda runtime: "device"),
             wake_arbitrator=self.arbiter,
             wake_arbitration_settings=lambda: dict(self.settings),
             tater_assistant=SimpleNamespace(settings=lambda: {"assistant_mode": mode}),
@@ -315,6 +317,9 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         entity._wake_candidate = None
         entity._accept_audio = False
         entity._response_playback_pending = False
+        entity._external_reply = None
+        entity._reply_playback_target = "device"
+        entity._reply_intent = {}
         entity._arbitration_audio = bytearray()
         entity._arbitration_buffer_full = False
         entity._wake_preroll_gate = audio.WakePrerollGate()

@@ -339,7 +339,7 @@ class WakeWordCatalogTests(unittest.TestCase):
         self.assertIn('this.api("POST", "settings/trainer"', panel)
         self.assertIn("pickSettings(this._globalDraft, VOICE_DEFAULT_SETTING_KEYS)", panel)
         self.assertIn("prepareSettingsDraft", panel)
-        self.assertIn('input.dataset.setting === "oww_wake_word_catalog_url"', panel)
+        self.assertIn('root.querySelector("[data-wake-model-catalog]")', panel)
         self.assertIn('_CATALOG_WAKE_PREFIX = "catalog:"', assist)
         self.assertIn("wake_word_catalog.snapshot()", assist)
         self.assertIn("async_get_integration(hass, DOMAIN)", integration)

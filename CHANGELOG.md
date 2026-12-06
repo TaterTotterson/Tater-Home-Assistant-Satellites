@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.4.45
+
+- **On-device wake verification.** See each satellite's verifier status, accepted and rejected wakes, last score and timing. A bundle without a verifier reports **Off**.
+- **Wake word setup.** Choose a built-in model, a catalog model, an uploaded model, or a JSON URL. The picker previews the available detectors, wake boundary and verifier before you save. Legacy microWakeWord manifests and current Trainer wake bundles are supported.
+
+- Add **Audio → Reply playback** per satellite: keep **This satellite** as the
+  default or send spoken conversation replies to a compatible HA media player.
+  Support both HA and Mini-Tater modes, retain the original microphone and
+  display, and resume follow-ups after external playback using existing firmware.
+- Track player state with a bounded audio-duration fallback, queue replies to
+  shared players, and clean up cancelled or superseded turns. Show unavailable
+  player errors without redirecting speech to an unexpected speaker.
+
+- Replace the bridge header's Tater text with the default logo and white
+  lettering, keeping its compact size.
+
+### Using the on-device verifier
+
+- **Satellite firmware.** On-device wake verification runs on supported satellites with [Tater Native 0.9.0](https://github.com/TaterTotterson/Tater-Native-Firmware/releases/tag/native-0.9.0) or [Tater Echo 5.1.0](https://github.com/TaterTotterson/Tater-Echo-Firmware/releases/tag/v5.1.0). The firmware can check built-in Hey Tater or a compatible custom wake bundle after the wake detector triggers.
+- **Train a custom verifier.** [WakeWord Trainer for Apple Silicon](https://github.com/TaterTotterson/microWakeWord-Trainer-AppleSilicon/releases/tag/v49.1) and [WakeWord Trainer for NVIDIA Docker](https://github.com/TaterTotterson/microWakeWord-Trainer-Nvidia-Docker/releases/tag/v49.2) can include a verifier profile and wake boundary in an English microWakeWord training bundle. Paste the bundle JSON URL from the Trainer, GitHub, or another reachable host.
+- **Offloaded STT wake check.** Keep the existing check enabled until the satellite shows **Enforcing** under **On-device wake verification** in Tater or the Home Assistant bridge. You can then disable the offloaded check to run wake verification entirely on the satellite.
+
 ## 1.4.44
 
 - Add **TTS audio format** under **Voice Defaults → Conversation**, with WAV

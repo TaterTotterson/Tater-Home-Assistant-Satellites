@@ -37,6 +37,38 @@ function controls(panel, selectors, collections = {}) {
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
+test('shared wake picker uses one model across detector modes and previews optional models', async () => {
+  const panel = fixture();
+  const draft = panel._wakeDraft;
+  let html = panel.renderSharedWakeEditor(draft);
+  assert.ok(html.indexOf('Model source') < html.indexOf('Wake detector'));
+  assert.match(html, /MWW \+ NWW/);
+  assert.match(html, /Wake boundary model.*Included/);
+  assert.match(html, /On-device verifier.*Included/);
+
+  const requests = [];
+  const url = 'https://trainer.example/hey-tater';
+  panel.api = async (method, path, body) => {
+    requests.push({ method, path, body });
+    return { model: { name: 'Hey Tater', oww: false, nww_architectures: ['gru'], boundary: true, verifier: false } };
+  };
+  panel.setWakeModelSelection('custom_url', url);
+  await panel.checkWakeModel();
+  assert.equal(draft.wake_detector_mode, 'mww');
+  html = panel.renderSharedWakeEditor(draft);
+  assert.doesNotMatch(html, /openWakeWord \(OWW\)/);
+  assert.match(html, /NanoWakeWord \(NWW\)/);
+  assert.match(html, /On-device verifier.*Not included/);
+
+  draft.wake_detector_mode = 'nww';
+  panel.alignWakeDetector();
+  assert.equal(draft.nww_architecture, 'gru');
+  await panel.saveSharedWake();
+  assert.deepEqual(requests.map(({ path }) => path), ['settings/wake/preview', 'settings/wake']);
+  assert.equal(requests[1].body.settings.oww_wake_word_url, url);
+  assert.equal(requests[1].body.settings.wake_word_url, url);
+});
+
 {
   const panel = fixture();
   const atom = { board: 'atom-echo', board_key: 'atom_echo', capabilities: { activation_mode_selection: true } };
@@ -987,6 +1019,32 @@ test('TTS format is available in both assistant modes with an independent device
   assert.equal(panel._data.devices[1].settings.tts_preferred_format_mode, 'inherit');
 });
 
+test('reply playback is a per-satellite Audio choice in both modes and saves only that destination', async () => {
+  const panel = fixture();
+  const field = panel._data.settings_schema.flatMap(section => section.fields).find(field => field.key === 'reply_playback_target');
+  field.options.push({ value: 'media_player.living_room', label: 'Living room speaker' });
+  panel.prepareDeviceDraft('one');
+  for (const mode of ['home_assistant', 'tater']) {
+    panel._taterDraft.assistant_mode = mode;
+    panel._deviceSection = 'audio';
+    assert.match(panel.renderDeviceEditor(panel._data.devices[0]), /data-setting="reply_playback_target"/);
+    assert.match(panel.renderDeviceEditor(panel._data.devices[0]), /This satellite[\s\S]*Living room speaker/);
+    assert.doesNotMatch(panel.renderVoiceDefaults(), /data-setting="reply_playback_target"/);
+  }
+  const select = { value: 'media_player.living_room', dataset: { scope: 'device', setting: 'reply_playback_target' } };
+  const save = {};
+  controls(panel, { '[data-action="save-device"]': save }, { '[data-setting]': [select] });
+  select.listeners.change();
+  panel.syncDrafts(panel._data);
+  assert.equal(panel._deviceDraft.reply_playback_target, 'media_player.living_room');
+  let request;
+  panel.api = async (...args) => { request = args; };
+  panel.run = async action => action();
+  await save.listeners.click();
+  assert.deepEqual(request, ['POST', 'settings/device/one', { settings: { reply_playback_target: 'media_player.living_room' }, pipeline_id: '' }]);
+  assert.equal(panel._data.devices[1].settings.reply_playback_target, 'device');
+});
+
 test('Bluetooth scanning lives on its own page and preserves pending voice changes', async () => {
   const panel = fixture();
   panel._tab = 'bluetooth';
@@ -1791,4 +1849,20 @@ test('Surprise me requests an original layout and scoped edits send explicit ind
   await panel._studio.send('Make this section more useful');
   assert.deepEqual(calls[1].focus,{view_index:0,section_index:0});
   assert.match(panel._studio.render(),/Everything outside it stays unchanged/);
+});
+
+test('on-device wake results are first and show whether each satellite enforced', () => {
+  const panel = fixture();
+  const counts = {observed: 2, would_accept: 1, would_reject: 1, skipped: 0, failures: 0};
+  panel._data.devices[0].room_verifier = {...counts, mode: 'enforce', status: 'Enforcing', last_result: 'Rejected'};
+  panel._data.devices[1].room_verifier = {...counts, mode: 'observe', status: 'Observe', last_result: 'Would reject'};
+  const html = panel.renderVerifier();
+  const onDevice = html.indexOf('On-device wake verification');
+  const stt = html.indexOf('STT Wake Verification');
+  assert.ok(onDevice >= 0 && stt > onDevice);
+  const onDeviceHtml = html.slice(onDevice, stt);
+  assert.match(onDeviceHtml, /Enforcing[\s\S]*?<label>Accepted<\/label>[\s\S]*?<label>Rejected<\/label>[\s\S]*?>Rejected<\/span>/);
+  assert.match(onDeviceHtml, /Observe[\s\S]*?<label>Would accept<\/label>[\s\S]*?<label>Would reject<\/label>[\s\S]*?>Would reject<\/span>/);
+  const offDevice = {...panel._data.devices[0], room_verifier: {...counts, mode: 'off', status: 'Off'}};
+  assert.match(panel.renderRoomVerifier([offDevice]), />Off<\/span>[\s\S]*?<label>Passed<\/label>[\s\S]*?<label>Failed<\/label>/);
 });

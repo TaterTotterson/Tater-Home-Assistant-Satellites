@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlsplit
 
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
@@ -17,6 +17,19 @@ _MAX_BOUNDARY_MODEL_BYTES = 200 * 1024
 
 def _text(value: Any) -> str:
     return str(value or "").strip()
+
+
+def normalize_wake_json_url(value: Any) -> str:
+    """Resolve a GitHub file page to the same file's raw HTTP URL."""
+    parsed = urlsplit(_text(value))
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("The wake JSON URL must start with http:// or https://.")
+    parts = parsed.path.split("/", 4)
+    if parsed.netloc.lower() == "github.com" and len(parts) == 5 and parts[3] == "blob" and "/" in parts[4]:
+        _, owner, repo, _, path = parts
+        if owner and repo:
+            parsed = parsed._replace(scheme="https", netloc="raw.githubusercontent.com", path=f"/{owner}/{repo}/{path}")
+    return parsed._replace(fragment="").geturl()
 
 
 def _number(
@@ -95,6 +108,31 @@ def _revision(section: Any, raw: bytes) -> str:
             if _SHA256.fullmatch(candidate):
                 return candidate.lower()
     return hashlib.sha256(raw).hexdigest()
+
+
+def _has_wake_verifier(section: Any, schema: int, detector_sha: str, bundle_url: str) -> bool:
+    if schema != 4 or not isinstance(section, dict):
+        return False
+    reference = _text(section.get("model"))
+    size = section.get("model_size_bytes")
+    try:
+        model_url = urlsplit(urljoin(bundle_url, reference))
+    except ValueError:
+        return False
+    return bool(
+        section.get("type") == "phone_path_verifier"
+        and section.get("version") == 1
+        and type(size) is int
+        and 0 < size <= 32 * 1024
+        and reference
+        and model_url.scheme in {"http", "https"}
+        and model_url.hostname
+        and model_url.path.lower().endswith(".json")
+        and _SHA256.fullmatch(_text(section.get("model_sha256")))
+        and _SHA256.fullmatch(_text(section.get("acoustic_sha256")))
+        and _SHA256.fullmatch(detector_sha)
+        and _text(section.get("detector_sha256")).lower() == detector_sha.lower()
+    )
 
 
 def _wake_boundary(section: Any, schema: int) -> dict[str, Any]:
@@ -250,21 +288,25 @@ def parse_wake_bundle(
     nww_revision = (
         bundle_revision if schema == 4 else _revision(selected_nww or nano, raw)
     )
+    manifest_url = _esphome_manifest_url(bundle_url, payload, micro) if has_mww else ""
     result: dict[str, Any] = {
         "schema_version": int(schema),
         "wake_bundle_schema_version": int(schema),
+        "bundle_url": bundle_url,
         "wake_word": _text(
             payload.get("wake_word") or payload.get("label") or payload.get("key")
         ),
         "bundle_has_mww": has_mww,
         "bundle_has_oww": has_oww,
+        "bundle_has_verifier": _has_wake_verifier(
+            payload.get("wake_verifier"), int(schema), _text(micro.get("model_sha256")), bundle_url,
+        ),
         "wake_boundary_available": bool(boundary["available"]),
         "wake_boundary_threshold": float(boundary["threshold"]),
         "wake_boundary_model_revision": _text(boundary["model_revision"]),
         "wake_boundary_model_size_bytes": int(boundary["model_size_bytes"]),
-        "manifest_url": _esphome_manifest_url(bundle_url, payload, micro)
-        if has_mww
-        else "",
+        "manifest_url": manifest_url,
+        "wake_bundle_manifest_url": manifest_url,
         "wake_model_revision": wake_revision,
         "oww_model_revision": oww_revision,
         "nww_model_revision": nww_revision,
@@ -313,6 +355,16 @@ def parse_wake_bundle(
             maximum=20,
         ),
     }
+    if has_mww and schema >= 4 and _text(micro.get("model")) and not _text(micro.get("manifest")):
+        # Older satellites can use the embedded MWW metadata as a legacy manifest.
+        result["legacy_manifest"] = {
+            "type": "micro",
+            "wake_word": result["wake_word"],
+            "model": normalize_wake_json_url(urljoin(bundle_url, _text(micro.get("model")))),
+            "version": micro.get("version", 2),
+            "micro": micro_runtime,
+            "tater_native": tater_runtime,
+        }
     for candidate in ("cnn", "gru"):
         variant = valid_variants.get(candidate, {})
         result[f"nww_{candidate}_profile_threshold"] = _number(

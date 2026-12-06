@@ -35,6 +35,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "nww_architecture": "cnn",
     "nww_available_architectures": "cnn,gru",
     "wake_bundle_schema_version": 0,
+    "wake_bundle_manifest_url": "",
     "wake_boundary_available": False,
     "wake_boundary_threshold": 0.0,
     "wake_boundary_model_revision": "",
@@ -92,6 +93,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "muted": False,
     "tts_preferred_format": "wav",
     "tts_preferred_format_mode": "inherit",
+    "reply_playback_target": "device",
     "audio_output_mode": "auto",
     "eq_preset": "warm",
     "eq_band_125": 3.0,
@@ -290,6 +292,7 @@ WAKE_FAMILY_SETTING_KEYS = {
     "nww_architecture",
     "nww_available_architectures",
     "wake_bundle_schema_version",
+    "wake_bundle_manifest_url",
     "wake_boundary_available",
     "wake_boundary_threshold",
     "wake_boundary_model_revision",
@@ -932,8 +935,15 @@ SETTINGS_SCHEMA: list[dict[str, Any]] = [
         "section": "tts_playback",
         "title": "Speech playback",
         "scopes": ["device"],
-        "description": "Audio format for spoken replies and announcements in Home Assistant and Mini-Tater modes.",
+        "description": "Choose the reply speaker and speech format for Home Assistant and Mini-Tater modes.",
         "fields": [
+            {
+                "key": "reply_playback_target",
+                "label": "Reply playback",
+                "type": "select",
+                "options": [{"value": "device", "label": "This satellite"}],
+                "description": "Play spoken replies on this satellite or a compatible Home Assistant media player. External players must support audio URLs.",
+            },
             {
                 "key": "tts_preferred_format_mode",
                 "label": "TTS audio format",
@@ -1464,9 +1474,11 @@ _FLOAT_RANGES = {
     "limiter_release_ms": (20.0, 1000.0),
 }
 _TEXT_LIMITS = {
+    "reply_playback_target": 255,
     "screen_climate_entity": 255,
     "screen_room_temperature_entities": 1024,
     "wake_word_url": 255,
+    "wake_bundle_manifest_url": 255,
     "wake_model_revision": 64,
     "wake_model_asset_id": 128,
     "oww_wake_word_url": 255,
@@ -2088,26 +2100,21 @@ def firmware_payload(
         for key in ("openwakeword", "wake_detector_selection", "dual_wake_confirmation")
     )
     supports_nww = _boolean(caps.get("nanowakeword"), False)
-    try:
-        wake_boundary_version = int(caps.get("wake_boundary_version") or 0)
-    except (TypeError, ValueError):
-        wake_boundary_version = 0
-    supports_wake_boundary = _boolean(caps.get("wake_boundary"), False) or wake_boundary_version >= 1
+    bundle_url = str(normalized.get("oww_wake_word_url") or "").strip()
+    has_bundle = (
+        int(normalized.get("wake_bundle_schema_version") or 0) > 0
+        and normalized.get("wake_word") == "custom_url"
+        and not normalized.get("wake_model_asset_id")
+        and normalized.get("oww_wake_word") == "custom_url"
+        and bool(bundle_url)
+    )
+    if has_bundle and normalized.get("wake_bundle_manifest_url"):
+        payload["wake_word_url"] = normalized["wake_bundle_manifest_url"]
     if family == "mww" or (mode in {"oww", "mww_oww"} and not supports_oww) or (
         mode in {"nww", "mww_nww"} and not supports_nww
     ):
         mode = "mww"
         payload["wake_mww_enabled"] = True
-        boundary_bundle_url = str(normalized.get("oww_wake_word_url") or "").strip()
-        if (
-            supports_wake_boundary
-            and _boolean(normalized.get("wake_boundary_available"), False)
-            and int(normalized.get("wake_bundle_schema_version") or 0) >= 4
-            and str(normalized.get("oww_wake_word") or "").lower() == "custom_url"
-            and boundary_bundle_url.lower().split("?", 1)[0].endswith(".wake-bundle.json")
-        ):
-            payload["wake_word"] = "custom_url"
-            payload["wake_word_url"] = boundary_bundle_url
         for key in (
             "wake_oww_enabled",
             "wake_nww_enabled",
@@ -2176,12 +2183,25 @@ def firmware_payload(
             if mode == "nww":
                 for key in ("wake_word", "wake_word_url", "wake_model_revision"):
                     payload.pop(key, None)
+    if mode in {"mww", "mww_oww", "mww_nww"} and has_bundle and normalized["wake_bundle_schema_version"] == 4:
+        supports_bundle = (
+            _bounded_int(caps.get("wake_bundle_version"), 0, 0, 100) >= 4
+            or _bounded_int(caps.get("wake_bundle_verifier_version"), 0, 0, 100) >= 1
+        )
+        supports_boundary = (
+            _boolean(caps.get("wake_boundary"), False)
+            or _bounded_int(caps.get("wake_boundary_version"), 0, 0, 100) >= 1
+        )
+        if supports_bundle or (mode == "mww" and supports_boundary and normalized["wake_boundary_available"]):
+            payload["wake_word_url"] = bundle_url
+
     if (
-        payload.get("wake_oww_enabled")
+        mode == "mww_oww"
+        and payload.get("wake_oww_enabled")
         and payload.get("oww_wake_word") == "custom_url"
         and payload.get("oww_wake_word_url")
     ):
-        # Echo firmware treats one validated wake bundle as the authority for
-        # the OWW half of both single and MWW+OWW modes.
+        # Echo dual mode takes OWW from the same verified package as MWW.
+        # Standalone OWW installs the bundle directly without an MWW package.
         payload["oww_wake_word"] = "paired_bundle"
     return payload

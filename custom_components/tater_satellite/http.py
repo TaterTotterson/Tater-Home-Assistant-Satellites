@@ -599,6 +599,23 @@ class SharedWakeSettingsView(HomeAssistantView):
         return self.json({"ok": True, "settings": saved})
 
 
+class WakeModelPreviewView(HomeAssistantView):
+    """Inspect a wake model before applying it to satellites."""
+
+    url = f"{API_BASE_PATH}/settings/wake/preview"
+    name = "api:tater_satellite:settings_wake_preview"
+    requires_auth = True
+
+    async def post(self, request: web.Request) -> web.Response:
+        _require_admin(request)
+        body = await _json_body(request)
+        try:
+            model = await _manager(request).async_preview_wake_model(body.get("url"))
+        except ValueError as err:
+            raise web.HTTPBadRequest(text=str(err)) from err
+        return self.json({"model": model})
+
+
 class DeviceSettingsView(HomeAssistantView):
     """Manage per-satellite overrides."""
 
@@ -800,6 +817,20 @@ class AssetFileView(HomeAssistantView):
                 "Cache-Control": "private, max-age=300",
             },
         )
+
+
+class LegacyWakeBundleView(HomeAssistantView):
+    """Serve the MWW manifest of a bundle to an older satellite."""
+
+    url = f"{API_BASE_PATH}/wake-package/{{token}}/manifest.json"
+    name = "api:tater_satellite:legacy_wake_bundle"
+    requires_auth = False
+
+    async def get(self, request: web.Request, token: str) -> web.Response:
+        manifest = _manager(request).legacy_wake_bundle_manifest(token)
+        if manifest is None:
+            raise web.HTTPNotFound()
+        return self.json(manifest, headers={"Cache-Control": "no-store"})
 
 
 class WakeWordCatalogView(HomeAssistantView):
@@ -1051,6 +1082,7 @@ VIEWS = (
     WakeVerifierSettingsView,
     WakeArbitrationSettingsView,
     SharedWakeSettingsView,
+    WakeModelPreviewView,
     WakeFamilySettingsView,
     DeviceSettingsView,
     DeviceIdentityView,
@@ -1062,6 +1094,7 @@ VIEWS = (
     TrainerRemoteUnlinkView,
     AssetUploadView,
     AssetFileView,
+    LegacyWakeBundleView,
     WakeWordCatalogView,
     FirmwareRefreshView,
     FirmwareInstallView,

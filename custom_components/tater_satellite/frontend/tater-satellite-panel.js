@@ -6,6 +6,8 @@ const API = "tater/satellite/v1";
 const ACCENT = "#e87b40";
 const TATER_HOSTED_USB_FLASHER_URL = "https://taterassistant.com/usb-flasher/";
 const PANEL_ASSET_VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
+const BRAND_LOGO_URL = new URL("./tater-logo.png", import.meta.url);
+BRAND_LOGO_URL.search = new URL(import.meta.url).search;
 const PANEL_ELEMENT_NAME = `tater-satellite-panel-${
   PANEL_ASSET_VERSION.toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -212,6 +214,7 @@ class TaterSatellitePanel extends HTMLElement {
     this._globalDraft = null;
     this._arbitrationDraft = null;
     this._wakeDraft = null;
+    this._wakeModelPreview = null;
     this._deviceDraft = null;
     this._deviceOriginal = null;
     this._pipelineDraft = "";
@@ -625,7 +628,7 @@ class TaterSatellitePanel extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <style>${this.styles()}${this.workspaceStyles()}${studioStyles}</style>
       <div class="bridge-workspace">
-        <header class="workspace-topbar"><span class="workspace-brand">Tater</span><span class="muted">/</span><span>Home Assistant bridge</span>
+        <header class="workspace-topbar"><img class="workspace-brand" src="${escapeHtml(BRAND_LOGO_URL.href)}" alt="Tater" width="64" height="30"><span class="muted">/</span><span>Home Assistant bridge</span>
           <span class="workspace-connection">${this.renderIcon("home-assistant")} Home Assistant</span>
         </header>
         <div class="workspace-shell">
@@ -759,7 +762,7 @@ class TaterSatellitePanel extends HTMLElement {
       input[type=checkbox], input[type=radio] { accent-color: var(--tater-accent); }
       .bridge-workspace { container: tater-bridge / inline-size; min-height: 100vh; }
       .workspace-topbar { display: flex; align-items: center; flex-wrap: wrap; gap: 13px; min-height: 68px; padding: 16px 24px; border-bottom: 1px solid var(--workspace-line); background: var(--workspace-nav); font-size: 13px; }
-      .workspace-brand { color: var(--tater-accent); font: 500 25px/1 "Marker Felt", "Segoe Print", "Trebuchet MS", sans-serif; }
+      .workspace-brand { display: block; flex: none; width: 64px; height: 30px; object-fit: cover; object-position: 50% 25%; filter: drop-shadow(0 0 1px #0008); }
       .workspace-connection { display: flex; align-items: center; gap: 7px; margin-left: auto; color: var(--workspace-muted); font-size: 11px; }
       .workspace-shell { display: grid; grid-template-columns: 190px minmax(0, 1fr); align-items: start; }
       .workspace-sidebar { position: sticky; top: 0; min-height: calc(100vh - 68px); padding: 24px 12px; border-right: 1px solid var(--workspace-line); background: var(--workspace-nav); }
@@ -878,14 +881,9 @@ class TaterSatellitePanel extends HTMLElement {
       .workspace-selection-row { display: flex; align-items: center; justify-content: space-between; gap: 13px; padding: 13px 0; border-top: 1px solid var(--workspace-line); border-bottom: 1px solid var(--workspace-line); }
       .workspace-selection-row strong { min-width: 0; overflow-wrap: anywhere; }
       .workspace-selection-row button { flex: none; }
-      .wake-mode-option { grid-template-columns: 32px minmax(0, 1fr) 12px; padding: 12px; border-radius: 9px; font-size: 12px; font-weight: 500; }
-      .wake-mode-option i { width: 32px; height: 32px; border-radius: 8px; font-weight: 500; }
-      .wake-mode-option.active { background: var(--tater-accent-soft); box-shadow: none; }
       .wake-tuning-card { border-radius: 9px; }
       .wake-tuning-title { flex-wrap: wrap; }
       .wake-tuning-switch { font-weight: 500; }
-      .wake-boundary-card { grid-template-columns: 34px minmax(0, 1fr); }
-      .wake-boundary-card > .badge { grid-column: 2; justify-self: start; }
       .device-volume { background: var(--workspace-field); border-color: var(--workspace-line); border-radius: 9px; padding: 13px; }
       .device-volume-icon { background: var(--workspace-panel); border-color: var(--workspace-line); }
       .device-volume-range { grid-template-columns: auto minmax(0, 1fr) auto; }
@@ -1071,7 +1069,7 @@ class TaterSatellitePanel extends HTMLElement {
         .hydra-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       }
       @container tater-bridge (max-width: 480px) {
-        .wake-mode-grid, .wake-mode-grid.dual, .settings-grid, .wake-tuning-grid { grid-template-columns: minmax(0, 1fr); }
+        .settings-grid, .wake-tuning-grid { grid-template-columns: minmax(0, 1fr); }
         .workspace-selection-row { flex-wrap: wrap; }
         .workspace-filters input { width: 120px; }
         .assistant-mode-card, .home-scope-card { grid-template-columns: auto minmax(0, 1fr); }
@@ -1262,14 +1260,18 @@ class TaterSatellitePanel extends HTMLElement {
       .section-card { margin-bottom: 14px; }
       .section-description { color: var(--secondary-text-color); margin-bottom: 15px; font-size: 14px; }
       .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(245px, 1fr)); gap: 13px; }
+      .wake-model-picker { display: grid; gap: 14px; margin-top: 14px; }
+      .wake-model-picker .field, .wake-model-activation { min-width: 0; max-width: 38rem; }
+      .wake-model-activation { margin-top: 14px; }
+      .wake-model-url, .wake-model-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: start; }
+      .wake-model-url .field, .wake-model-controls .field { flex: 1 1 min(100%, 17rem); }
+      .wake-model-url button { margin-top: 22px; }
+      .wake-model-features { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 14px; border: 1px solid var(--divider-color); border-radius: 12px; margin-bottom: 14px; }
+      .wake-model-features > strong, .wake-model-features > small { flex-basis: 100%; }
+      .wake-model-features > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
       .wake-tuning { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--divider-color); }
       .wake-tuning-head { display: flex; justify-content: space-between; gap: 14px; align-items: flex-start; margin-bottom: 12px; }
       .wake-tuning-head h3 { margin: 0 0 4px; }
-      .wake-boundary-card { display: grid; grid-template-columns: auto 1fr auto; gap: 11px; align-items: center; margin: 0 0 12px; padding: 12px 13px; border: 1px solid color-mix(in srgb, var(--tater-accent) 35%, var(--divider-color)); border-radius: 12px; background: color-mix(in srgb, var(--tater-accent-soft) 55%, var(--secondary-background-color)); }
-      .wake-boundary-card.missing { border-color: var(--divider-color); background: var(--secondary-background-color); }
-      .wake-boundary-card i { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--tater-accent-soft); color: var(--tater-accent); font-style: normal; font-weight: 850; }
-      .wake-boundary-card span:not(.badge) { display: grid; gap: 2px; }
-      .wake-boundary-card small { color: var(--secondary-text-color); line-height: 1.35; }
       .wake-tuning-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(225px, 1fr)); gap: 11px; }
       .wake-tuning-card { padding: 13px; border: 1px solid var(--divider-color); border-radius: 12px; background: var(--secondary-background-color); }
       .wake-tuning-card.active { border-color: color-mix(in srgb, var(--tater-accent) 55%, var(--divider-color)); box-shadow: inset 0 0 0 1px var(--tater-accent-soft); }
@@ -1280,17 +1282,6 @@ class TaterSatellitePanel extends HTMLElement {
       .wake-tuning-switch input { width: 18px; min-height: 18px; margin: 0; }
       .wake-tuning-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 12px; }
       .wake-tuning-inputs .field span { font-size: 12px; }
-      .wake-mode-picker { margin: 14px 0; }
-      .wake-mode-label { margin: 11px 0 7px; color: var(--secondary-text-color); font-size: 11px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
-      .wake-mode-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
-      .wake-mode-grid.dual { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .wake-mode-option { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; min-height: 62px; padding: 10px 12px; text-align: left; border: 1px solid var(--divider-color); border-radius: 12px; background: var(--secondary-background-color); color: var(--primary-text-color); }
-      .wake-mode-option i { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--tater-accent-soft); color: var(--tater-accent); font-style: normal; font-size: 12px; font-weight: 800; }
-      .wake-mode-option span { display: grid; gap: 2px; }
-      .wake-mode-option small { color: var(--secondary-text-color); font-size: 11px; }
-      .wake-mode-option b { visibility: hidden; color: var(--tater-accent); }
-      .wake-mode-option.active { border-color: var(--tater-accent); box-shadow: inset 0 0 0 1px var(--tater-accent); }
-      .wake-mode-option.active b { visibility: visible; }
       @media (max-width: 640px) { .wake-mode-grid, .wake-mode-grid.dual { grid-template-columns: 1fr; } }
       .field { display: flex; flex-direction: column; gap: 6px; }
       .field > span { font-size: 13px; font-weight: 600; }
@@ -2229,7 +2220,8 @@ class TaterSatellitePanel extends HTMLElement {
     if (
       draft.wake_detector_mode === "mww" &&
       draft.oww_wake_word === "custom_url" &&
-      String(draft.oww_wake_word_url || "").split("?", 1)[0].endsWith(".wake-bundle.json")
+      Number(draft.wake_bundle_schema_version) > 0 &&
+      draft.oww_wake_word_url
     ) {
       draft.wake_word = "custom_url";
       draft.wake_word_url = draft.oww_wake_word_url;
@@ -2469,62 +2461,208 @@ class TaterSatellitePanel extends HTMLElement {
     `;
   }
 
+  wakeModelSelection(values) {
+    const prefix = values.wake_detector_mode === "mww" ? "" : "oww_";
+    const source = values._wakeModelSource || (
+      prefix === "" && values.wake_model_asset_id ? "upload" : values[`${prefix}wake_word`] || "hey_tater"
+    );
+    const url = source === "catalog" ? values[`${prefix}wake_word_catalog_url`] || values[`${prefix}wake_word_url`]
+      : source === "custom_url" ? values[`${prefix}wake_word_url`] : "";
+    return { source, url: String(url || "").trim() };
+  }
+
+  wakeModelCatalog(currentUrl) {
+    const options = new Map();
+    for (const type of ["mww", "oww", "nww"]) {
+      for (const option of this.wakeWordCatalogOptions("", type)) {
+        if (option.value) options.set(option.label, option);
+      }
+    }
+    if (currentUrl && ![...options.values()].some((option) => option.value === currentUrl)) {
+      options.set("Current catalog model", { value: currentUrl, label: "Current catalog model" });
+    }
+    return [...options.values()];
+  }
+
+  setWakeModelSelection(source, url = "") {
+    const draft = this._wakeDraft;
+    draft._wakeModelSource = source;
+    if (source !== "upload") draft.wake_model_asset_id = "";
+    for (const prefix of ["", "oww_"]) {
+      draft[`${prefix}wake_word`] = source === "upload" ? "custom_url" : source;
+      draft[`${prefix}wake_word_url`] = url;
+      draft[`${prefix}wake_word_catalog_url`] = source === "catalog" ? url : "";
+    }
+    this.markDirty("wake");
+  }
+
+  wakeModelDetails(values) {
+    const { source, url } = this.wakeModelSelection(values);
+    if (source === "hey_tater") {
+      return { name: "Hey Tater", oww: true, nww_architectures: ["cnn", "gru"], boundary: true, verifier: true };
+    }
+    if (source === "upload" && values.wake_model_asset_id) {
+      const asset = (this._data.assets || []).find((row) => row.id === values.wake_model_asset_id);
+      return { name: asset?.label || "Uploaded wake model", oww: false, nww_architectures: [], boundary: false, verifier: false };
+    }
+    return this._wakeModelPreview?.url === url ? this._wakeModelPreview.model : undefined;
+  }
+
+  wakeDetectorOptions(model) {
+    return [
+      ["mww", "microWakeWord (MWW)", true],
+      ["oww", "openWakeWord (OWW)", model.oww],
+      ["nww", "NanoWakeWord (NWW)", model.nww_architectures.length],
+      ["mww_oww", "MWW + OWW", model.oww],
+      ["mww_nww", "MWW + NWW", model.nww_architectures.length],
+    ].filter(([, , available]) => available);
+  }
+
+  alignWakeDetector() {
+    const values = this._wakeDraft;
+    const model = this.wakeModelDetails(values);
+    if (!model) return;
+    if (!this.wakeDetectorOptions(model).some(([value]) => value === values.wake_detector_mode)) {
+      const { source, url } = this.wakeModelSelection(values);
+      this.setWakeModelSelection(source, url);
+      values.wake_detector_mode = "mww";
+    }
+    if (["nww", "mww_nww"].includes(values.wake_detector_mode) && !model.nww_architectures.includes(values.nww_architecture)) {
+      values.nww_architecture = model.nww_architectures[0];
+      this.markDirty("wake");
+    }
+  }
+
+  async checkWakeModel() {
+    const { url } = this.wakeModelSelection(this._wakeDraft);
+    if (!url) return;
+    if (this._wakeModelPreview?.url === url && this._wakeModelPreview.promise) return this._wakeModelPreview.promise;
+    const preview = { url };
+    this._wakeModelPreview = preview;
+    preview.promise = (async () => {
+      try {
+        const result = await this.api("POST", "settings/wake/preview", { url });
+        if (!Array.isArray(result?.model?.nww_architectures)) throw new Error("The wake JSON could not be checked.");
+        preview.model = result.model;
+      } catch (error) {
+        preview.error = formatApiError(error);
+      }
+      preview.promise = null;
+      if (this._wakeModelPreview === preview && this.wakeModelSelection(this._wakeDraft).url === url) {
+        this.alignWakeDetector();
+        this.render();
+      }
+      return preview.model;
+    })();
+    this.render();
+    return preview.promise;
+  }
+
+  async saveSharedWake() {
+    const draft = this._wakeDraft;
+    const { source, url } = this.wakeModelSelection(draft);
+    if (draft.wake_engine === "micro_wake_word") {
+      if (source === "upload" && !draft.wake_model_asset_id) throw new Error("Select or upload a microWakeWord model.");
+      if (source === "catalog" || source === "custom_url") {
+        if (!url) throw new Error("Choose a catalog model or enter a wake JSON URL.");
+        const previewFailed = this._wakeModelPreview?.url === url && this._wakeModelPreview.error;
+        if (!this.wakeModelDetails(draft) && !previewFailed) await this.checkWakeModel();
+        // The bridge also supports MWW manifests reachable only from the satellite.
+        if (!this.wakeModelDetails(draft) && draft.wake_detector_mode !== "mww") {
+          throw new Error(this._wakeModelPreview?.error || "The wake JSON could not be checked.");
+        }
+      }
+    }
+    const settings = { ...draft };
+    delete settings._wakeModelSource;
+    const modelSource = source === "hey_tater" ? source : "custom_url";
+    Object.assign(settings, {
+      wake_word: modelSource,
+      wake_word_url: url,
+      oww_wake_word: url ? "custom_url" : "hey_tater",
+      oww_wake_word_url: url,
+    });
+    await this.api("POST", "settings/wake", { settings });
+  }
+
   renderSharedWakeEditor(values) {
     const connected = (this._data.devices || []).filter((device) => device.connected).length;
+    const fields = (this._data.settings_schema || []).find((section) => section.section === "wake")?.fields || [];
+    const engine = fields.find((field) => field.key === "wake_engine");
+    const asset = fields.find((field) => field.key === "wake_model_asset_id");
+    const enabled = (values.wake_engine || "micro_wake_word") === "micro_wake_word";
+    const { source, url } = this.wakeModelSelection(values);
+    const options = this.wakeModelCatalog(source === "catalog" ? url : "");
+    const preview = this._wakeModelPreview?.url === url ? this._wakeModelPreview : null;
+    const model = this.wakeModelDetails(values);
+    const disabled = this._loading ? "disabled" : "";
+    const sourceOptions = [
+      ["hey_tater", "Built-in Hey Tater"],
+      ["catalog", "Wake Word Catalog"],
+      ["custom_url", "Custom JSON URL"],
+      ["upload", "Upload a microWakeWord model"],
+    ];
     return `
       <section class="card section-card">
         <div class="device-head">
-          <div>
-            <div class="workspace-eyebrow">Shared wake profile</div>
-            <h3 style="margin-top:6px">How should satellites wake?</h3>
-          </div>
+          <div><h3>microWakeWord model</h3><div class="muted">Choose the wake phrase shared by your satellites.</div></div>
           <span class="badge ${connected ? "online" : ""}">${connected} connected</span>
         </div>
-        ${this.renderWakeModePicker(values)}
-        ${this.renderSettingsSections(values, "wake", null, { include: ["wake"], wakeFamily: "echo", bare: true })}
-        ${this.renderWakeTuningOverrides(values)}
+        ${enabled ? `
+          <div class="wake-model-picker">
+            <label class="field"><span>Model source</span><select data-wake-model-source ${disabled}>
+              ${sourceOptions.map(([value, label]) => `<option value="${value}" ${value === source ? "selected" : ""} ${value === "catalog" && !options.length ? "disabled" : ""}>${label}</option>`).join("")}
+            </select></label>
+            ${source === "catalog" ? `
+              <label class="field"><span>Catalog model</span><select data-wake-model-catalog ${disabled}>
+                ${options.map((option) => `<option value="${escapeHtml(option.value)}" ${option.value === url ? "selected" : ""}>${escapeHtml(option.label)}</option>`).join("")}
+              </select></label>
+            ` : ""}
+            ${source === "custom_url" ? `
+              <div class="wake-model-url">
+                <label class="field"><span>Wake model JSON URL</span><input type="url" data-wake-model-url value="${escapeHtml(url)}" placeholder="https://example.local/wake-word.wake-bundle.json" ${disabled}>
+                  <small>Use a Trainer wake bundle or an ESPHome microWakeWord JSON.</small>
+                </label>
+                <button type="button" data-check-wake-model ${!url || preview?.promise || this._loading ? "disabled" : ""}>Check model</button>
+              </div>
+            ` : ""}
+            ${source === "upload" && asset ? this.renderField({ ...asset, empty_option_label: "Select an uploaded model" }, values, "wake") : ""}
+            <div data-wake-model-details>
+              ${preview?.error ? `<p class="muted" role="status">${escapeHtml(preview.error)} ${source === "catalog" ? '<button type="button" data-check-wake-model>Retry</button>' : ""}</p>
+                ${source === "custom_url" && values.wake_detector_mode !== "mww" ? '<button type="button" data-wake-mww-fallback>Use microWakeWord</button>' : ""}` : ""}
+              ${preview?.promise ? '<p class="muted" role="status">Checking model…</p>' : ""}
+              ${model ? this.renderWakeModePicker(values, model) : ""}
+            </div>
+          </div>` : ""}
+        ${engine ? `<div class="wake-model-activation">${this.renderField(engine, values, "wake")}</div>` : ""}
+        ${enabled ? this.renderWakeTuningOverrides(values) : ""}
         ${this.renderDraftFooter("wake", `
-          <button data-reset-shared-wake>Discard wake changes</button>
-          <button class="primary" data-save-shared-wake ${this._loading ? "disabled" : ""}>Save and update all satellites</button>
+          <button data-reset-shared-wake ${disabled}>Discard wake changes</button>
+          <button class="primary" data-save-shared-wake ${disabled}>Save and update all satellites</button>
         `)}
       </section>
     `;
   }
 
-  renderWakeModePicker(values) {
-    const selected = String(values?.wake_detector_mode || "mww_oww");
-    const rows = [
-      {
-        label: "Single model",
-        className: "",
-        options: [
-          ["mww", "MWW", "microWakeWord on every satellite"],
-          ["oww", "OWW", "openWakeWord where supported"],
-          ["nww", "NWW", "NanoWakeWord where supported"],
-        ],
-      },
-      {
-        label: "Dual model",
-        className: "dual",
-        options: [
-          ["mww_oww", "MWW + OWW", "Both models must agree"],
-          ["mww_nww", "MWW + NWW", "Both models must agree"],
-        ],
-      },
-    ];
+  renderWakeModePicker(values, model) {
+    const selected = values.wake_detector_mode || "mww_oww";
+    const options = this.wakeDetectorOptions(model);
+    const disabled = this._loading ? "disabled" : "";
+    const features = [["Wake boundary model", model.boundary], ["On-device verifier", model.verifier]];
     return `
-      <div class="wake-mode-picker">
-        ${rows.map((row) => `
-          <div class="wake-mode-label">${row.label}</div>
-          <div class="wake-mode-grid ${row.className}">
-            ${row.options.map(([value, label, description]) => `
-              <button type="button" class="wake-mode-option ${selected === value ? "active" : ""}" data-wake-mode="${value}" aria-pressed="${selected === value}">
-                <i>${value === "mww_oww" ? "M+O" : value === "mww_nww" ? "M+N" : label}</i>
-                <span><strong>${label}</strong><small>${description}</small></span><b>✓</b>
-              </button>
-            `).join("")}
-          </div>
-        `).join("")}
+      <div class="wake-model-features" aria-label="Optional wake models">
+        <strong>${escapeHtml(model.name)}</strong>
+        ${features.map(([label, included]) => `<div><span>${label}</span><span class="badge ${included ? "online" : ""}">${included ? "Included" : "Not included"}</span></div>`).join("")}
+        <small class="muted">Optional models run on compatible satellites.</small>
+      </div>
+      <div class="wake-model-controls">
+        <label class="field"><span>Wake detector</span><select data-wake-mode ${disabled}>
+          ${options.map(([value, label]) => `<option value="${value}" ${selected === value ? "selected" : ""}>${label}</option>`).join("")}
+        </select>${options.length > 1 ? "<small>Satellites that only support microWakeWord use it automatically. Dual modes require both detectors to agree.</small>" : ""}</label>
+        ${["nww", "mww_nww"].includes(selected) ? `
+          <label class="field"><span>NanoWakeWord architecture</span><select data-wake-architecture ${disabled}>
+            ${model.nww_architectures.map((variant) => `<option value="${escapeHtml(variant)}" ${values.nww_architecture === variant ? "selected" : ""}>${escapeHtml(variant.toUpperCase())}</option>`).join("")}
+          </select></label>` : ""}
       </div>
     `;
   }
@@ -2581,13 +2719,6 @@ class TaterSatellitePanel extends HTMLElement {
       },
     ].filter((model) => active[model.key]);
     if (!models.length) return "";
-    const bundleSchema = Number(values?.wake_bundle_schema_version || 0);
-    const boundaryAvailable = Boolean(values?.wake_boundary_available);
-    const boundaryDetails = bundleSchema >= 4
-      ? `Schema V${bundleSchema} · ${boundaryAvailable
-        ? `threshold ${values?.wake_boundary_threshold ?? "—"} · ${formatBytes(values?.wake_boundary_model_size_bytes)}`
-        : "no endpoint model included"}`
-      : "";
     return `
       <div class="wake-tuning">
         <div class="wake-tuning-head">
@@ -2596,13 +2727,6 @@ class TaterSatellitePanel extends HTMLElement {
             <div class="muted">Bundle values stay active until you enable an override for that model.</div>
           </div>
         </div>
-        ${bundleSchema >= 4 ? `
-          <div class="wake-boundary-card ${boundaryAvailable ? "" : "missing"}">
-            <i>END</i>
-            <span><strong>Wake boundary model</strong><small>${escapeHtml(boundaryDetails)}. Echo firmware keeps this model loaded to separate the wake phrase from immediate speech.</small></span>
-            <span class="badge ${boundaryAvailable ? "online" : ""}">${boundaryAvailable ? "Included" : "Unavailable"}</span>
-          </div>
-        ` : ""}
         <div class="wake-tuning-grid">
           ${models.map((model) => {
             const enabled = Boolean(values?.[model.enabled]);
@@ -2834,6 +2958,43 @@ class TaterSatellitePanel extends HTMLElement {
     `;
   }
 
+  renderRoomVerifier(devices) {
+    const reports = devices.filter((device) => device.room_verifier);
+    const countLabels = {
+      enforce: ["Accepted", "Rejected"],
+      observe: ["Would accept", "Would reject"],
+    };
+    const scoreLabel = (value) => Number.isFinite(value) ? value.toFixed(3) : "—";
+    return `
+      <section class="card section-card">
+        <h2>On-device wake verification</h2>
+        <div class="section-description">Counts reset when a satellite restarts.</div>
+        ${reports.length ? `<div class="grid">${reports.map((device) => {
+          const report = device.room_verifier;
+          const [acceptedLabel, rejectedLabel] = countLabels[report.mode] || ["Passed", "Failed"];
+          return `
+            <article class="card verifier-device">
+              <div class="device-head">
+                <h3>${escapeHtml(device.name)}</h3>
+                <span class="badge ${["Observe", "Enforcing"].includes(report.status) ? "online" : ""}">${escapeHtml(report.status)}</span>
+              </div>
+              <div class="facts">
+                <div class="fact"><label>Checks</label><span>${report.observed}</span></div>
+                <div class="fact"><label>${acceptedLabel}</label><span>${report.would_accept}</span></div>
+                <div class="fact"><label>${rejectedLabel}</label><span>${report.would_reject}</span></div>
+                <div class="fact"><label>Skipped / errors</label><span>${report.skipped} / ${report.failures}</span></div>
+                <div class="fact"><label>Last decision</label><span>${escapeHtml(report.last_result || "—")}</span></div>
+                <div class="fact"><label>Score / cutoff</label><span>${scoreLabel(report.last_score)} / ${scoreLabel(report.threshold)}</span></div>
+                <div class="fact"><label>Time</label><span>${Number.isFinite(report.last_ms) ? `${report.last_ms} ms` : "—"}</span></div>
+                <div class="fact"><label>Arena</label><span>${report.arena_bytes ? `${Math.round(report.arena_bytes / 1024)} KiB` : "—"}</span></div>
+              </div>
+            </article>
+          `;
+        }).join("")}</div>` : '<p class="muted">Waiting for a satellite to report on-device verification.</p>'}
+      </section>
+    `;
+  }
+
   renderVerifier() {
     const devices = this._data.devices || [];
     const mode = String(this._globalDraft?.wake_verifier_mode || "off");
@@ -2851,6 +3012,7 @@ class TaterSatellitePanel extends HTMLElement {
       { checks: 0, accepted: 0, rejected: 0, failOpen: 0 },
     );
     return `
+      ${this.renderRoomVerifier(devices)}
       <section class="card section-card trainer-hero">
         <div class="trainer-head">
           <div class="trainer-identity">
@@ -3119,7 +3281,7 @@ class TaterSatellitePanel extends HTMLElement {
           <span>${escapeHtml(field.label)}</span>
           <div class="asset-row">
             <select ${common}>
-              <option value="">Use external URL</option>
+              <option value="">${escapeHtml(field.empty_option_label || "Use external URL")}</option>
               ${assets.map((asset) => `<option value="${escapeHtml(asset.id)}" ${asset.id === value ? "selected" : ""}>${escapeHtml(asset.label)}</option>`).join("")}
             </select>
             <button type="button" data-upload-kind="${kind}" data-upload-key="${escapeHtml(field.key)}" data-upload-scope="${escapeHtml(scope)}">Upload</button>
@@ -3833,23 +3995,60 @@ class TaterSatellitePanel extends HTMLElement {
         ),
       ),
     );
-    root.querySelectorAll("[data-wake-mode]").forEach((button) =>
-      button.addEventListener("click", () => {
-        const target = this._wakeDraft;
-        if (!target) return;
-        const value = String(button.dataset.wakeMode || "mww_oww");
-        target.wake_detector_mode = value;
-        if (target.oww_wake_word === "catalog") {
-          const catalogType = ["nww", "mww_nww"].includes(value) ? "nww" : "oww";
-          const selected = this.wakeWordCatalogOptions("", catalogType).find((option) => option.value);
-          target.oww_wake_word_catalog_url = selected?.value || "";
-          target.oww_wake_word_url = selected?.value || "";
-          target.nww_available_architectures = (selected?.architectures || []).join(",");
+    const wakeSource = root.querySelector("[data-wake-model-source]");
+    const wakeUrl = root.querySelector("[data-wake-model-url]");
+    const checkModel = root.querySelector("[data-check-wake-model]");
+    wakeSource?.addEventListener("change", () => {
+      const source = wakeSource.value;
+      const url = source === "catalog" ? this.wakeModelCatalog("")[0]?.value || "" : "";
+      this.setWakeModelSelection(source, url);
+      this.alignWakeDetector();
+      if (url) void this.checkWakeModel();
+      else this.render();
+    });
+    root.querySelector("[data-wake-model-catalog]")?.addEventListener("change", (event) => {
+      this.setWakeModelSelection("catalog", event.target.value);
+      void this.checkWakeModel();
+    });
+    wakeUrl?.addEventListener("input", () => {
+      this.setWakeModelSelection("custom_url", wakeUrl.value.trim());
+      if (checkModel) checkModel.disabled = !wakeUrl.value.trim();
+      const details = root.querySelector("[data-wake-model-details]");
+      if (details) details.hidden = true;
+    });
+    wakeUrl?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && wakeUrl.value.trim()) {
+        event.preventDefault();
+        void this.checkWakeModel();
+      }
+    });
+    checkModel?.addEventListener("click", () => void this.checkWakeModel());
+    root.querySelector("[data-wake-mww-fallback]")?.addEventListener("click", () => {
+      const { source, url } = this.wakeModelSelection(this._wakeDraft);
+      this.setWakeModelSelection(source, url);
+      this._wakeDraft.wake_detector_mode = "mww";
+      this.render();
+    });
+    if (wakeSource && !this.isScopeDirty("wake")) {
+      const { url } = this.wakeModelSelection(this._wakeDraft);
+      if (url && this._wakeModelPreview?.url !== url) queueMicrotask(() => {
+        if (wakeSource.isConnected && this.hassReady() && this.wakeModelSelection(this._wakeDraft).url === url && this._wakeModelPreview?.url !== url) {
+          void this.checkWakeModel();
         }
-        this.markDirty("wake");
-        this.render();
-      }),
-    );
+      });
+    }
+    root.querySelector("[data-wake-mode]")?.addEventListener("change", (event) => {
+      const { source, url } = this.wakeModelSelection(this._wakeDraft);
+      this.setWakeModelSelection(source, url);
+      this._wakeDraft.wake_detector_mode = event.target.value;
+      this.alignWakeDetector();
+      this.render();
+    });
+    root.querySelector("[data-wake-architecture]")?.addEventListener("change", (event) => {
+      this._wakeDraft.nww_architecture = event.target.value;
+      this.markDirty("wake");
+      this.render();
+    });
     root.querySelectorAll("[data-setting-list]").forEach((input) =>
       input.addEventListener("change", () => {
         const target = {
@@ -3912,65 +4111,14 @@ class TaterSatellitePanel extends HTMLElement {
           target.eq_preset = "manual";
           this.markDirty(input.dataset.scope, "eq_preset");
         }
-        if (input.dataset.setting === "wake_word") {
-          if (value === "catalog") {
-            const catalogUrl =
-              target.wake_word_catalog_url ||
-              this.wakeWordCatalogOptions()[0]?.value ||
-              "";
-            target.wake_word_catalog_url = catalogUrl;
-            target.wake_word_url = catalogUrl;
-            target.wake_model_asset_id = "";
-          } else if (value === "custom_url") {
-            if (isWakeWordCatalogUrl(target.wake_word_url)) {
-              target.wake_word_url = "";
-            }
-            target.wake_word_catalog_url = "";
-          } else {
-            target.wake_word_catalog_url = "";
-            target.wake_word_url = "";
-            target.wake_model_asset_id = "";
-            target.wake_model_revision = "";
-          }
-        } else if (input.dataset.setting === "wake_word_catalog_url") {
-          target.wake_word = "catalog";
-          target.wake_word_url = value;
-          target.wake_model_asset_id = "";
-        } else if (input.dataset.setting === "oww_wake_word") {
-          if (value === "catalog") {
-            const catalogType = ["nww", "mww_nww"].includes(String(target.wake_detector_mode)) ? "nww" : "oww";
-            const selected = this.wakeWordCatalogOptions("", catalogType).find((option) => option.value);
-            target.oww_wake_word_catalog_url = selected?.value || "";
-            target.oww_wake_word_url = selected?.value || "";
-            target.nww_available_architectures = (selected?.architectures || []).join(",");
-          } else if (value === "custom_url") {
-            target.oww_wake_word_catalog_url = "";
-            target.oww_wake_word_url = "";
-            target.nww_available_architectures = "";
-          } else {
-            target.oww_wake_word_catalog_url = "";
-            target.oww_wake_word_url = "";
-            target.nww_available_architectures = "cnn,gru";
-          }
-        } else if (input.dataset.setting === "oww_wake_word_catalog_url") {
-          const catalogType = ["nww", "mww_nww"].includes(String(target.wake_detector_mode)) ? "nww" : "oww";
-          const selected = this.wakeWordCatalogOptions(value, catalogType).find(
-            (option) => String(option.value) === String(value),
-          );
-          target.oww_wake_word = "catalog";
-          target.oww_wake_word_url = value;
-          target.nww_available_architectures = (selected?.architectures || []).join(",");
-        } else if (input.dataset.setting === "wake_detector_mode") {
-          if (target.oww_wake_word === "catalog") {
-            const catalogType = ["nww", "mww_nww"].includes(String(value)) ? "nww" : "oww";
-            const selected = this.wakeWordCatalogOptions("", catalogType).find((option) => option.value);
-            target.oww_wake_word_catalog_url = selected?.value || "";
-            target.oww_wake_word_url = selected?.value || "";
-            target.nww_available_architectures = (selected?.architectures || []).join(",");
-          }
-        }
+        if (input.dataset.scope === "wake" && input.dataset.setting === "wake_model_asset_id") this.alignWakeDetector();
         this.markDirty(input.dataset.scope, input.dataset.setting);
         if (input.type === "radio" && this._dialog === "picker") { this.closeDialog(); return; }
+        if (input.dataset.setting === "wake_engine" && value === "micro_wake_word" &&
+            this.wakeModelSelection(target).url && !this.wakeModelDetails(target)) {
+          void this.checkWakeModel();
+          return;
+        }
         const controlsConditionalFields = (this._data.settings_schema || []).some(
           (section) =>
             (section.fields || []).some(
@@ -3980,7 +4128,7 @@ class TaterSatellitePanel extends HTMLElement {
         if (
           input.dataset.setting.startsWith("eq_") ||
           controlsConditionalFields ||
-          ["wake_word", "wake_detector_mode", "oww_wake_word", "oww_wake_word_catalog_url", "nww_architecture", "mww_tuning_override_enabled", "oww_tuning_override_enabled", "nww_tuning_override_enabled", "wake_sound", "aec_enabled", "wake_verifier_mode", "wake_verifier_threshold", "wake_verifier_window_ms", "wake_verifier_timeout_ms"].includes(
+          ["wake_engine", "wake_model_asset_id", "mww_tuning_override_enabled", "oww_tuning_override_enabled", "nww_tuning_override_enabled", "wake_sound", "aec_enabled", "wake_verifier_mode", "wake_verifier_threshold", "wake_verifier_window_ms", "wake_verifier_timeout_ms"].includes(
             input.dataset.setting,
           )
         ) {
@@ -4040,7 +4188,7 @@ class TaterSatellitePanel extends HTMLElement {
     );
     root.querySelector("[data-save-shared-wake]")?.addEventListener("click", () =>
       this.run(
-        () => this.api("POST", "settings/wake", { settings: this._wakeDraft }),
+        () => this.saveSharedWake(),
         "Wake settings saved and pushed to all satellites.",
         ["wake"],
       ),
@@ -4170,6 +4318,7 @@ class TaterSatellitePanel extends HTMLElement {
           if (kind === "wake_model") target.wake_word = "custom_url";
           if (kind === "wake_sound") target.wake_sound = "custom";
         });
+        if (kind === "wake_model" && scope === "wake") this.alignWakeDetector();
         this._dirtyScopes.add(scopeKey);
         this._dirty = true;
         this._notice = `${label} uploaded. Save settings to publish it to satellites.`;

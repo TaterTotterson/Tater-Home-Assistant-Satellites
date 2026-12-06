@@ -53,6 +53,7 @@ class ActivationSettingsTests(unittest.TestCase):
         runtime = SimpleNamespace(board="atom-echo", capabilities={}, record={}, server_base_url="http://bridge.test")
         manager = SimpleNamespace(
             runtimes={"atom": runtime},
+            data={},
             effective_settings=lambda _: settings.normalize_settings(runtime.record.get("overrides")),
             media=SimpleNamespace(output_channel_mode=lambda _: "mono"),
         )

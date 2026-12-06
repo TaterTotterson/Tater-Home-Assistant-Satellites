@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import importlib.util
 import json
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,6 +126,75 @@ class WakeFamilySettingsTests(unittest.TestCase):
             "https://example.test/hey.esphome.json",
         )
 
+    def test_verifier_capability_receives_full_bundle_without_a_boundary(self) -> None:
+        bundle_url = "https://files.example.test/current?id=hey"
+        manifest_url = "https://files.example.test/hey.esphome.json"
+        profile = settings.normalize_wake_family_settings("mww", {
+            "wake_word": "custom_url", "wake_word_url": bundle_url,
+            "oww_wake_word": "custom_url", "oww_wake_word_url": bundle_url,
+            "wake_bundle_schema_version": 4, "wake_bundle_manifest_url": manifest_url,
+        })
+        for capabilities in ({"wake_bundle_version": 4}, {"wake_bundle_verifier_version": 1}):
+            with self.subTest(capabilities=capabilities):
+                capable = settings.firmware_payload(profile, board="voice-pe", capabilities=capabilities)
+                self.assertEqual(capable["wake_word_url"], bundle_url)
+        legacy = settings.firmware_payload(profile, board="voice-pe", capabilities={"wake_boundary": True})
+        self.assertEqual(legacy["wake_word_url"], manifest_url)
+        self.assertNotIn("wake_bundle_manifest_url", legacy)
+
+    def test_saving_a_remote_wake_json_keeps_custom_source_selected(self) -> None:
+        root = ast.parse(MANAGER_PATH.read_text())
+        manager = next(node for node in root.body if getattr(node, "name", None) == "TaterSatelliteManager")
+        save = next(node for node in manager.body if getattr(node, "name", None) == "async_set_wake_family_settings")
+        namespace = {
+            **vars(settings), "Any": Any, "asyncio": asyncio,
+            "text": lambda value: str(value or "").strip(), "normalize_phrase": str,
+            "resolve_wake_word_source_values": lambda values, **_: dict(values),
+            "_UNIFIED_WAKE_SETTINGS_MIGRATION_KEY": "migration",
+        }
+        exec(compile(ast.Module(body=[save], type_ignores=[]), str(MANAGER_PATH), "exec"), namespace)
+        url = "https://files.example.test/latest"
+        manifest_url = "https://files.example.test/hey.esphome.json"
+        for remote in (
+            {"wake_word": "Hey Tater", "manifest_url": manifest_url},
+            {"wake_word": "Hey Tater", "manifest_url": manifest_url, "bundle_url": url,
+             "wake_bundle_schema_version": 4, "wake_bundle_manifest_url": manifest_url},
+        ):
+            with self.subTest(remote=remote):
+                runtime = SimpleNamespace(
+                    data={"global_settings": {}}, runtimes={},
+                    shared_wake_settings=lambda: settings.normalize_wake_family_settings("echo", {}),
+                    _async_wake_bundle=mock.AsyncMock(return_value=remote),
+                    _remember_legacy_bundle=mock.Mock(), async_save=mock.AsyncMock(),
+                )
+                asyncio.run(namespace["async_set_wake_family_settings"](
+                    runtime, "mww", {"wake_word": "custom_url", "wake_word_url": url},
+                ))
+                saved = runtime.data["wake_family_settings"]["echo"]
+                self.assertEqual(saved["wake_word"], "custom_url")
+                self.assertEqual(saved["wake_word_url"], remote.get("bundle_url", manifest_url))
+
+    def test_echo_verifier_bundle_is_available_in_every_detector_mode(self) -> None:
+        bundle_url = "https://trainer.test/wakes/hey.wake-bundle.json"
+        manifest_url = "https://trainer.test/wakes/hey.esphome.json"
+        for mode in ("mww", "oww", "nww", "mww_oww", "mww_nww"):
+            with self.subTest(mode=mode):
+                payload = settings.firmware_payload({
+                    "wake_detector_mode": mode,
+                    "wake_word": "custom_url", "wake_word_url": manifest_url,
+                    "oww_wake_word": "custom_url", "oww_wake_word_url": bundle_url,
+                    "wake_bundle_schema_version": 4, "wake_bundle_manifest_url": manifest_url,
+                }, board="biscuit", capabilities={
+                    "wake_detector_selection": True, "nanowakeword": True,
+                    "wake_bundle_verifier_version": 1,
+                })
+                self.assertEqual(payload.get("wake_word_url"), bundle_url if mode.startswith("mww") else None)
+                if mode.endswith("oww"):
+                    self.assertEqual(payload["oww_wake_word_url"], bundle_url)
+                    self.assertEqual(payload["oww_wake_word"], "paired_bundle" if mode == "mww_oww" else "custom_url")
+                if mode.endswith("nww"):
+                    self.assertEqual(payload["nww_wake_word_url"], bundle_url)
+
     def test_echo_dual_mode_sends_both_detectors_and_one_paired_bundle(self) -> None:
         profile = settings.normalize_wake_family_settings(
             "echo",
@@ -173,7 +245,7 @@ class WakeFamilySettingsTests(unittest.TestCase):
         self.assertEqual(profile["wake_detector_mode"], "oww")
         self.assertFalse(capable["wake_mww_enabled"])
         self.assertTrue(capable["wake_oww_enabled"])
-        self.assertEqual(capable["oww_wake_word"], "paired_bundle")
+        self.assertEqual(capable["oww_wake_word"], "custom_url")
         self.assertTrue(mww_only["wake_mww_enabled"])
         self.assertNotIn("wake_oww_enabled", mww_only)
         self.assertNotIn("oww_wake_word", mww_only)
@@ -241,7 +313,7 @@ class WakeFamilySettingsTests(unittest.TestCase):
         self.assertIn("class WakeFamilySettingsView", http)
         self.assertIn('settings/wake-family/{{family}}', http)
         self.assertIn("allow_catalog_only=True", http)
-        self.assertIn("How should satellites wake?", panel)
+        self.assertIn("microWakeWord model", panel)
         self.assertNotIn("How should ESP firmware wake?", panel)
         self.assertNotIn("How should Echo firmware wake?", panel)
         self.assertIn('"settings/wake"', panel)
@@ -254,7 +326,7 @@ class WakeFamilySettingsTests(unittest.TestCase):
         self.assertIn("MWW + NWW", panel)
         self.assertIn("renderWakeTuningOverrides", panel)
         self.assertIn("Wake boundary model", panel)
-        self.assertIn("wake_boundary_available", panel)
+        self.assertIn("On-device verifier", panel)
         self.assertIn('"wake_verifier_threshold"', panel)
         self.assertIn("percentage-range-field", panel)
         self.assertIn('endswith(".wake-bundle.json")', manager)

@@ -533,14 +533,14 @@ class WakeArbitrationSettingsView(HomeAssistantView):
 
 
 class WakeVerifierSettingsView(HomeAssistantView):
-    """Manage STT wake-check settings."""
+    """Manage wake-verifier settings and STT statistics."""
 
     url = f"{API_BASE_PATH}/settings/verifier"
     name = "api:tater_satellite:settings_verifier"
     requires_auth = True
 
     async def post(self, request: web.Request) -> web.Response:
-        """Save STT wake-check settings."""
+        """Save wake-verifier settings or clear bridge-side STT statistics."""
         _require_admin(request)
         body = await _json_body(request)
         values = body.get("settings")
@@ -548,6 +548,9 @@ class WakeVerifierSettingsView(HomeAssistantView):
             values = body
         try:
             manager = _manager(request)
+            if body.get("action") == "reset_statistics":
+                manager.reset_wake_verifier_statistics()
+                return self.json({"ok": True})
             if "kind" in body:
                 saved = await manager.async_set_wake_verifier_mode(
                     str(body.get("kind") or ""),

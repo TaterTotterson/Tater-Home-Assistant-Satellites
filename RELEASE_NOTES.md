@@ -1,12 +1,11 @@
-# Tater Satellite 1.4.46
+# Tater Satellite 1.4.47
 
 ## What's changed
 
-- **Wake Verifier page.** Manage on-device and STT wake verification together, with live status and results for each satellite.
-- **Defaults and individual overrides.** Apply a mode to all satellites or set it per satellite. For STT-only verification, turn On-device off and set STT to On. STT Observe mode records decisions, and STT tuning has its own save action.
-- **TV Nearby follows your verifier settings.** Choose which checks run from Wake Verifier.
-- **Satellite firmware updates.** The on-device toggle requires updated firmware and a wake bundle that includes a verifier. The Atom Echo uses the STT controls. [Tater Native 0.9.1](https://github.com/TaterTotterson/Tater-Native-Firmware/releases/tag/native-0.9.1) · [Tater Echo 5.1.1](https://github.com/TaterTotterson/Tater-Echo-Firmware/releases/tag/v5.1.1)
+- **Wake Verifier layout.** STT tuning and both results tables are visible on the page. Each satellite shows its status, check counts, and last result together.
+- **Reset STT statistics.** Clear the bridge's STT counts and last results from Wake Verifier.
+- **Vision setup in Home Assistant mode.** The dedicated endpoint fields appear directly. **Same as Base** is available in Mini-Tater mode. Existing Vision setups keep working until you save a dedicated endpoint.
 
 Update through Marketplace or HACS, restart Home Assistant, then refresh the bridge page.
 
-[Full changelog](https://github.com/TaterTotterson/Tater-Home-Assistant-Satellites/compare/v1.4.45...v1.4.46)
+[Full changelog](https://github.com/TaterTotterson/Tater-Home-Assistant-Satellites/compare/v1.4.46...v1.4.47)

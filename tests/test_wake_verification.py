@@ -68,12 +68,12 @@ def verifier_scope():
     return scope
 
 
-def settings_action(name="async_set_wake_verifier_settings"):
+def settings_action(name="async_set_wake_verifier_settings", class_name="TaterSatelliteManager"):
     tree = ast.parse((COMPONENT / "manager.py").read_text())
     cls = next(
         node
         for node in tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "TaterSatelliteManager"
+        if isinstance(node, ast.ClassDef) and node.name == class_name
     )
     method = next(
         node
@@ -100,6 +100,33 @@ def settings_action(name="async_set_wake_verifier_settings"):
 
 
 class WakeVerificationTests(unittest.IsolatedAsyncioTestCase):
+    def test_reset_clears_bridge_stt_results_without_changing_satellite_reports(self):
+        clear = settings_action("clear_wake_verifier_statistics", "SatelliteRuntime")
+        runtimes = {
+            key: SimpleNamespace(
+                last_status={"wake_engine": {"room_verifier": {"observed": 8}}},
+                wake_verifier_count=3,
+                wake_verifier_rejections=1,
+                wake_verifier_fail_open=1,
+                wake_verifier_last={"reason": "transcript_mismatch"},
+                notify=Mock(),
+            )
+            for key in ("connected", "offline")
+        }
+        for runtime in runtimes.values():
+            runtime.clear_wake_verifier_statistics = clear.__get__(runtime)
+
+        reset = settings_action("reset_wake_verifier_statistics")
+        reset(SimpleNamespace(runtimes=runtimes))
+
+        for runtime in runtimes.values():
+            self.assertEqual(runtime.wake_verifier_count, 0)
+            self.assertEqual(runtime.wake_verifier_rejections, 0)
+            self.assertEqual(runtime.wake_verifier_fail_open, 0)
+            self.assertEqual(runtime.wake_verifier_last, {})
+            self.assertEqual(runtime.last_status["wake_engine"]["room_verifier"]["observed"], 8)
+            runtime.notify.assert_called_once()
+
     async def test_wait_save_validates_and_forwards_only_the_requested_settings(self):
         save = settings_action()
         group = AsyncMock(return_value={"saved": True})

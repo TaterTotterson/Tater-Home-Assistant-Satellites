@@ -1203,6 +1203,40 @@ class TaterSatellitePanel extends HTMLElement {
       .percentage-range-footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
       .percentage-range-footer small { color: var(--secondary-text-color); line-height: 1.4; }
       .percentage-range-footer button { flex: 0 0 auto; }
+      .verifier-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+      .verifier-heading .row-actions { flex-wrap: wrap; }
+      .verifier-sliders { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 12px; }
+      .verifier-sliders .percentage-range-field { min-width: 0; align-content: start; gap: 5px; padding: 2px 12px; border: 0; border-radius: 0; background: transparent; }
+      .verifier-sliders .percentage-range-field:first-child { padding-inline-start: 0; }
+      .verifier-sliders .percentage-range-field:last-child { padding-inline-end: 0; }
+      .verifier-sliders .percentage-range-field + .percentage-range-field { border-inline-start: 1px solid var(--workspace-line); }
+      .verifier-sliders .percentage-range-head, .verifier-sliders .percentage-range-footer { align-items: baseline; flex-wrap: nowrap; gap: 6px; }
+      .verifier-sliders .percentage-range-head output { white-space: nowrap; }
+      .verifier-sliders input[type="range"] { min-width: 0; margin: 0; }
+      .verifier-quiet { flex: 0 0 auto; min-height: 30px; border-color: transparent; background: transparent; color: var(--workspace-muted); padding: 4px 7px; font-size: 12px; }
+      .verifier-quiet:hover:not(:disabled) { color: var(--primary-text-color); background: var(--tater-accent-soft); }
+      .verifier-result-group { display: grid; min-width: 0; gap: 3px; margin-top: 12px; }
+      .verifier-result-group + .verifier-result-group { padding-top: 12px; border-top: 1px solid var(--workspace-line); }
+      .verifier-result-group p { margin: 0; }
+      .verifier-results-table { width: 100%; margin-top: 6px; border-collapse: collapse; table-layout: fixed; font-size: 13px; font-variant-numeric: tabular-nums; }
+      .verifier-results-table :is(th, td) { padding: 7px 9px; border-bottom: 1px solid var(--workspace-line); text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+      .verifier-results-table tr > :first-child { width: 25%; padding-inline-start: 0; }
+      .verifier-results-table tr > :nth-child(2) { width: 34%; }
+      .verifier-results-table tr > :last-child { padding-inline-end: 0; }
+      .verifier-results-table thead th { color: var(--workspace-muted); font-size: 12px; font-weight: 550; }
+      .verifier-results-table tbody tr:last-child > * { border-bottom: 0; }
+      .verifier-results-table strong { font-weight: 600; }
+      .verifier-results-table small { display: block; margin-top: 2px; color: var(--workspace-muted); font-size: 12px; font-weight: 400; }
+      .verifier-results-table .verifier-status-active { color: var(--success-color, var(--tater-accent)); }
+      .verifier-result-footer { padding-top: 5px; font-variant-numeric: tabular-nums; }
+      @container tater-bridge (max-width: 900px) {
+        .verifier-sliders { grid-template-columns: minmax(0, 1fr); }
+        .verifier-sliders .percentage-range-field { padding: 8px 0; }
+        .verifier-sliders .percentage-range-field + .percentage-range-field { border-inline-start: 0; border-top: 1px solid var(--workspace-line); }
+      }
+      @media (pointer: coarse) {
+        .verifier-sliders .percentage-range-field input[type="range"], .verifier-quiet { min-height: 44px; }
+      }
       .verifier-scope-controls .card { display: grid; align-content: start; gap: 8px; }
       .verifier-scope-controls .row-actions { flex-wrap: wrap; margin-top: 4px; }
       .verifier-scope-table { overflow-x: auto; }
@@ -1686,22 +1720,31 @@ class TaterSatellitePanel extends HTMLElement {
     `;
   }
 
+  visionProvider() {
+    return this.isTaterModeSelected() ? this._visionDraft?.vision_provider || "base" : "openai_compatible";
+  }
+
   renderVision() {
-    const settings = this._visionDraft || {};
-    const provider = settings.vision_provider || "base";
+    const miniTater = this.isTaterModeSelected();
+    const provider = this.visionProvider();
     const ready = this._data.tater_assistant?.ready?.vision || { ok: false, missing: ["Vision model"] };
     const dirty = this.isScopeDirty("vision");
     const base = this._data.tater_assistant?.settings || {};
+    const showsSavedProvider = provider === (base.vision_provider || "base");
+    const usingSavedVision = !miniTater && !showsSavedProvider && ready.ok;
+    const configured = !dirty && showsSavedProvider && ready.ok;
+    const status = dirty ? "Unsaved changes" : configured ? "Configured" : usingSavedVision ? "Using saved settings" : "Setup needed";
     return `<section class="card provider-card">
-      <div class="workspace-section-heading"><div><span class="workspace-eyebrow">Shared visual intelligence</span><h2>Image understanding</h2><p class="muted">Describe Awareness snapshots, greet doorbell visitors, and understand camera and chat images with one model. Works in Home Assistant and Mini-Tater mode.</p></div><span class="badge ${!dirty && ready.ok ? "online" : "update"}">${dirty ? "Unsaved changes" : ready.ok ? "Configured" : "Setup needed"}</span></div>
-      <div class="provider-choice" role="group" aria-label="Vision model source"><button type="button" data-tater-vision-provider="base" ${provider === "base" ? 'aria-current="true"' : ""}>Same as Base</button><button type="button" data-tater-vision-provider="openai_compatible" ${provider === "openai_compatible" ? 'aria-current="true"' : ""}>Different endpoint</button></div>
-      ${provider === "base" ? `<div class="verifier-note"><strong>Reuse the Base model</strong><p>Uses Mini-Tater’s saved Base endpoint, model, and key. The model must support image input.</p><p>${base.llm_model ? `${escapeHtml(base.llm_model)} · ${escapeHtml(base.llm_base_url || "")}` : 'Using Home Assistant mode? Choose <b>Different endpoint</b> to configure Vision without setting up Mini-Tater.'}</p></div>` : `
+      <div class="workspace-section-heading"><div><span class="workspace-eyebrow">Shared visual intelligence</span><h2>Image understanding</h2><p class="muted">Describe Awareness snapshots, greet doorbell visitors, and understand camera and chat images with one model. Works in Home Assistant and Mini-Tater mode.</p></div><span class="badge ${configured ? "online" : "update"}">${status}</span></div>
+      ${miniTater ? `<div class="provider-choice" role="group" aria-label="Vision model source"><button type="button" data-tater-vision-provider="base" ${provider === "base" ? 'aria-current="true"' : ""}>Same as Base</button><button type="button" data-tater-vision-provider="openai_compatible" ${provider === "openai_compatible" ? 'aria-current="true"' : ""}>Different endpoint</button></div>` : ""}
+      ${provider === "base" ? `<div class="verifier-note"><strong>Reuse the Base model</strong><p>Uses Mini-Tater’s saved Base endpoint, model, and key. The model must support image input.</p>${base.llm_model ? `<p>${escapeHtml(base.llm_model)} · ${escapeHtml(base.llm_base_url || "")}</p>` : ""}</div>` : `
         <div class="settings-grid">
           ${this.taterField("vision_base_url", "Vision API base URL", { scope: "vision", placeholder: "https://api.openai.com/v1" })}
           ${this.taterField("vision_model", "Vision model", { scope: "vision", placeholder: "Enter an image-capable model" })}
           ${this.taterField("vision_api_key", "Vision API key", { scope: "vision", type: "password", autocomplete: "new-password", help: "Use the key for this endpoint. Local endpoints can leave it blank." })}
-        </div><p class="muted">Connect an OpenAI-compatible Vision endpoint. Mini-Tater’s language and speech settings are optional.</p>`}
-      ${!dirty && !ready.ok ? `<div class="verifier-note"><strong>Finish Vision setup</strong><p>${escapeHtml((ready.missing || []).join(" · "))}</p></div>` : ""}
+        </div><p class="muted">Connect an OpenAI-compatible Vision endpoint.</p>`}
+      ${usingSavedVision ? '<p class="muted">Vision uses its saved configuration until you save a dedicated endpoint.</p>' : ""}
+      ${!dirty && showsSavedProvider && !ready.ok ? `<div class="verifier-note"><strong>Finish Vision setup</strong><p>${escapeHtml((ready.missing || []).join(" · "))}</p></div>` : ""}
     </section>
     <section class="card awareness-explainer"><span class="workspace-eyebrow">One snapshot, one description</span><h2>A useful picture of what happened</h2><p class="muted">Awareness captures the scene when a trigger fires, asks this model for a short description, and sends that same picture with the result.</p><button type="button" data-tab="awareness">Open Awareness ${this.renderIcon("arrow-right")}</button></section>
     ${this.renderDraftFooter("vision", `<button type="button" data-action="reset-vision-draft">Discard</button><button type="button" class="primary" data-action="save-vision" ${this._loading ? "disabled" : ""}>Save Vision</button>`)}`;
@@ -3010,125 +3053,129 @@ class TaterSatellitePanel extends HTMLElement {
   renderRoomVerifier(devices) {
     const reports = devices.filter((device) => device.room_verifier);
     const countLabels = {
-      enforce: ["Accepted", "Rejected"],
-      observe: ["Would accept", "Would reject"],
+      enforce: ["accepted", "rejected"],
+      observe: ["would accept", "would reject"],
     };
     const scoreLabel = (value) => Number.isFinite(value) ? value.toFixed(3) : "—";
     return `
-      <section class="card section-card">
-        <h2>On-device wake verification</h2>
-        <div class="section-description">Counts reset when a satellite restarts.</div>
-        ${reports.length ? `<div class="grid">${reports.map((device) => {
-          const report = device.room_verifier;
-          const [acceptedLabel, rejectedLabel] = countLabels[report.mode] || ["Passed", "Failed"];
-          return `
-            <article class="card verifier-device">
-              <div class="device-head">
-                <h3>${escapeHtml(device.name)}</h3>
-                <span class="badge ${["Observe", "Enforcing"].includes(report.status) ? "online" : ""}">${escapeHtml(report.status)}</span>
-              </div>
-              <div class="facts">
-                <div class="fact"><label>Checks</label><span>${report.observed}</span></div>
-                <div class="fact"><label>${acceptedLabel}</label><span>${report.would_accept}</span></div>
-                <div class="fact"><label>${rejectedLabel}</label><span>${report.would_reject}</span></div>
-                <div class="fact"><label>Skipped / errors</label><span>${report.skipped} / ${report.failures}</span></div>
-                <div class="fact"><label>Last decision</label><span>${escapeHtml(report.last_result || "—")}</span></div>
-                <div class="fact"><label>Score / cutoff</label><span>${scoreLabel(report.last_score)} / ${scoreLabel(report.threshold)}</span></div>
-                <div class="fact"><label>Time</label><span>${Number.isFinite(report.last_ms) ? `${report.last_ms} ms` : "—"}</span></div>
-                <div class="fact"><label>Arena</label><span>${report.arena_bytes ? `${Math.round(report.arena_bytes / 1024)} KiB` : "—"}</span></div>
-              </div>
-            </article>
-          `;
-        }).join("")}</div>` : '<p class="muted">Waiting for a satellite to report on-device verification.</p>'}
-      </section>
-    `;
+      <section class="verifier-result-group" aria-labelledby="verifier-on-device">
+        <h3 id="verifier-on-device">On-device</h3>
+        <p class="muted">Counts reset when a satellite restarts.</p>
+        ${reports.length ? `<table class="verifier-results-table" aria-label="On-device wake verification results">
+          <thead><tr><th scope="col">Satellite</th><th scope="col">Checks</th><th scope="col">Last check</th></tr></thead>
+          <tbody>${reports.map((device) => {
+            const report = device.room_verifier;
+            const [acceptedLabel, rejectedLabel] = countLabels[report.mode] || ["passed", "failed"];
+            const lastCheck = [report.last_result, Number.isFinite(report.last_ms) ? `${report.last_ms} ms` : ""].filter(Boolean).join(" · ");
+            return `<tr>
+              <th scope="row"><strong>${escapeHtml(device.name)}</strong>
+                <small class="${["Observe", "Enforcing"].includes(report.status) ? "verifier-status-active" : ""}">${escapeHtml(report.status)}</small>
+              </th>
+              <td><strong>${report.observed} checks</strong>
+                <small>${report.would_accept} ${acceptedLabel} · ${report.would_reject} ${rejectedLabel}</small>
+                <small>${report.skipped} skipped · ${report.failures} errors</small>
+              </td>
+              <td>
+                ${lastCheck ? `<strong>${escapeHtml(lastCheck)}</strong>` : "<small>No checks recorded</small>"}
+                ${Number.isFinite(report.last_score) || Number.isFinite(report.threshold) ? `<small>Score ${scoreLabel(report.last_score)} · Cutoff ${scoreLabel(report.threshold)}</small>` : ""}
+                ${report.arena_bytes ? `<small>Memory arena ${Math.round(report.arena_bytes / 1024)} KiB</small>` : ""}
+              </td>
+            </tr>`;
+          }).join("")}</tbody></table>` : '<p class="muted">Waiting for a satellite to report on-device verification.</p>'}
+      </section>`;
+  }
+
+  renderVerifierTuning() {
+    const values = this._globalDraft || {};
+    const sections = this.settingsSectionsFor(values, "global", null, { include: ["verifier"], excludeFields: ["wake_verifier_mode"] });
+    const fields = sections.flatMap((section) => section.fields);
+    if (!fields.length) return "";
+    const copy = {
+      wake_verifier_threshold: ["Match threshold", "Minimum similarity to the wake phrase."],
+      wake_verifier_window_ms: ["Audio window", "Amount of pre-wake audio sent to STT."],
+      wake_verifier_timeout_ms: ["Wake-check wait", "Maximum wait. Listening continues if time runs out."],
+    };
+    const dirty = this.isScopeDirty("verifier");
+    return `<section class="card section-card" aria-labelledby="verifier-tuning">
+      <div class="verifier-heading">
+        <div><h2 id="verifier-tuning">STT tuning</h2><p class="section-description">Applies to satellites using STT verification.</p></div>
+        <div class="row-actions">
+          ${dirty ? '<button type="button" class="verifier-quiet" data-action="reset-draft">Discard changes</button>' : ""}
+          <button type="button" class="primary" data-action="save-verifier" ${this._loading || !dirty ? "disabled" : ""}>Save STT tuning</button>
+        </div>
+      </div>
+      <div class="verifier-sliders">${fields.map((field) => {
+        const [label, description] = copy[field.key] || [field.label, field.description];
+        return this.renderField({ ...field, label, description, compact_range: true }, values, "global");
+      }).join("")}</div>
+    </section>`;
   }
 
   renderVerifier() {
     const devices = this._data.devices || [];
-    const mode = String(this._globalDraft?.wake_verifier_mode || "off");
-    const labels = { off: "Disabled", observe: "Observe", enforce: "Enabled" };
     const totals = devices.reduce(
       (summary, device) => {
         const verifier = device.wake_verifier || {};
         const counts = verifier.server || verifier;
         summary.checks += Number(counts.count || 0);
-        summary.accepted += Number(counts.accepted || 0);
+        summary.matched += this.sttMatches(verifier);
         summary.rejected += Number(counts.rejections || 0);
         summary.failOpen += Number(counts.fail_open || 0);
         return summary;
       },
-      { checks: 0, accepted: 0, rejected: 0, failOpen: 0 },
+      { checks: 0, matched: 0, rejected: 0, failOpen: 0 },
     );
     return `
       ${this.renderVerifierControls(devices)}
-      ${this.renderRoomVerifier(devices)}
-      <section class="card section-card trainer-hero">
-        <div class="trainer-head">
-          <div class="trainer-identity">
-            <div class="trainer-mark" aria-hidden="true">STT</div>
-            <div>
-              <h2>STT Wake Verification</h2>
-              <div class="muted">Use each satellite’s selected Assist pipeline to confirm the locally detected wake word before listening starts.</div>
-            </div>
+      ${this.renderVerifierTuning()}
+      <section class="card section-card verifier-results">
+        <h2>Verification results</h2>
+        ${this.renderRoomVerifier(devices)}
+        <section class="verifier-result-group" aria-labelledby="verifier-stt">
+          <div class="verifier-heading">
+            <div><h3 id="verifier-stt">STT</h3><p class="muted">Observe records the result without blocking the wake.</p></div>
+            <small class="muted">Uses each satellite’s Assist pipeline</small>
           </div>
-          <span class="badge ${mode !== "off" ? "online" : ""}">${escapeHtml(labels[mode] || "Disabled")}</span>
-        </div>
-        <div class="facts trainer-status-grid">
-          <div class="fact"><label>STT checks</label><span>${totals.checks}</span></div>
-          <div class="fact"><label>STT matches</label><span>${totals.accepted}</span></div>
-          <div class="fact"><label>STT mismatches</label><span>${totals.rejected}</span></div>
-          <div class="fact"><label>STT unavailable</label><span>${totals.failOpen}</span></div>
-        </div>
-        <div class="verifier-note">
-          <strong>Observe</strong> records results without blocking wakes. <strong>Enabled</strong> blocks mismatches when the result arrives within your selected wait, but allows listening after timeouts or STT errors. A mismatch is the STT decision; the last satellite report below shows whether the device blocked the wake or allowed listening. The expected phrase follows the active wake word, a custom JSON manifest, or the latest trainer publish automatically.
-        </div>
+          ${devices.length ? `<table class="verifier-results-table" aria-label="STT wake verification results">
+            <thead><tr><th scope="col">Satellite</th><th scope="col">Checks</th><th scope="col">Last check</th></tr></thead>
+            <tbody>${devices.map((device) => this.renderVerifierDevice(device)).join("")}</tbody>
+          </table>` : '<p class="muted">No STT checks recorded yet.</p>'}
+          <div class="verifier-heading verifier-result-footer">
+            <small class="muted">${totals.checks} total checks · ${totals.matched} matched · ${totals.rejected} mismatched · ${totals.failOpen} without a result</small>
+            <button type="button" class="verifier-quiet" data-action="reset-verifier-stats" ${this._loading || !totals.checks ? "disabled" : ""}>Reset STT statistics</button>
+          </div>
+        </section>
       </section>
-      ${this.renderSettingsSections(this._globalDraft || {}, "global", null, { include: ["verifier"], excludeFields: ["wake_verifier_mode"] })}
-      <div class="editor-head">
-        <div>
-          <h2>Results by Satellite</h2>
-          <div class="muted">STT counts reset when the bridge reloads. Satellite reports refresh with device status and may arrive after the STT decision.</div>
-        </div>
-      </div>
-      ${
-        devices.length
-          ? `<div class="grid">${devices.map((device) => this.renderVerifierDevice(device)).join("")}</div>`
-          : `<section class="card empty"><h3>No satellites paired yet</h3><p class="muted">Pair a satellite to begin observing wake checks.</p></section>`
-      }
-      ${this.renderDraftFooter("verifier", `
-        <button data-action="reset-draft">Discard changes</button>
-        <button class="primary" data-action="save-verifier" ${this._loading ? "disabled" : ""}>Save STT tuning</button>
-      `)}
     `;
+  }
+
+  sttMatches(verifier) {
+    if (verifier.server) return Number(verifier.server.accepted || 0);
+    return Math.max(0, Number(verifier.accepted || 0) - Number(verifier.fail_open || 0));
   }
 
   renderVerifierDevice(device) {
     const verifier = device.wake_verifier || {};
     const counts = verifier.server || verifier;
+    const checks = Number(counts.count || 0);
+    const unavailable = Number(counts.fail_open || 0);
     const reported = verifier.device || {};
     const last = verifier.last || {};
     const pipeline = verifier.pipeline || {};
     const mode = String(verifier.mode || "off");
-    const appliedMode = String(verifier.applied_mode || "");
     const hasLast = Boolean(last.reason);
-    const failOpen = hasLast && last.available === false;
-    const rejected = hasLast && last.available !== false && last.accepted === false;
-    const lastLabel =
-      mode === "off" ? "Verification off" : !hasLast ? "No STT result" : failOpen ? "STT unavailable" : rejected ? "STT mismatch" : "STT match";
-    const lastClass = mode === "off" ? "" : failOpen ? "fail-open" : rejected ? "rejected" : "online";
-    const modePending = mode !== "off" && appliedMode !== mode;
+    const lastLabel = last.available === false ? "STT unavailable" : last.accepted === false ? "STT mismatch" : "Matched";
+    const lastCheck = [lastLabel, Number.isFinite(last.stt_ms) ? `${last.stt_ms.toFixed(1)} ms` : ""].filter(Boolean).join(" · ");
+    const score = hasLast && last.available !== false ?
+      `${Math.round(Number(last.score || 0) * 100)}% match · ${Math.round(Number(last.threshold ?? this._globalDraft?.wake_verifier_threshold ?? 0.85) * 100)}% required` : "";
+    const transcript = [last.transcript ? `“${last.transcript}”` : "", score].filter(Boolean).join(" · ");
+    const modePending = mode !== "off" && verifier.applied_mode !== mode;
     const status =
-      !device.connected
-        ? "Offline"
-        : !verifier.supported
-          ? "Firmware update needed"
-          : mode === "off"
-            ? "Disabled"
-            : modePending
-              ? "Applying settings"
-              : "Ready";
-    const reason = String(last.reason || "—").replaceAll("_", " ");
+      !device.connected ? "Offline"
+      : !verifier.supported ? "Firmware update needed"
+      : mode === "off" ? "Off"
+      : modePending ? "Applying settings"
+      : mode === "observe" ? "Observe" : "Enforcing";
     const deviceReason = String(reported.last_reason || "");
     const deviceOutcome = reported.pending || deviceReason === "pending"
       ? "Waiting for result"
@@ -3139,33 +3186,25 @@ class TaterSatellitePanel extends HTMLElement {
         ? mode === "observe" ? "Mismatch recorded — Observe mode" : "Wake blocked"
       : deviceReason === "matched" ? "Wake accepted"
       : deviceReason.replaceAll("_", " ");
-    return `
-      <article class="card verifier-device ${failOpen ? "fail-open" : rejected ? "rejected" : ""}">
-        <div class="device-head">
-          <div>
-            <h3>${escapeHtml(device.name)}</h3>
-            <div class="muted">${escapeHtml(pipeline.name || "Preferred Assist pipeline")}</div>
-          </div>
-          <span class="badge ${device.connected && verifier.supported ? "online" : ""}">${escapeHtml(status)}</span>
-        </div>
-        <div class="badges">
-          <span class="badge ${lastClass}">${escapeHtml(lastLabel)}</span>
-          <span class="badge">${Number(counts.count || 0)} STT checks</span>
-        </div>
-        <div class="facts">
-          <div class="fact"><label>Expected phrase</label><span>${escapeHtml(verifier.target_phrase || "Unknown — blocked when Enabled")}</span></div>
-          <div class="fact"><label>STT engine</label><span>${escapeHtml(pipeline.stt_engine || "Not configured")}</span></div>
-          <div class="fact"><label>STT matches</label><span>${Number(counts.accepted || 0)}</span></div>
-          <div class="fact"><label>STT mismatches</label><span>${Number(counts.rejections || 0)}</span></div>
-          <div class="fact"><label>STT unavailable</label><span>${Number(counts.fail_open || 0)}</span></div>
-          <div class="fact"><label>Last match</label><span>${hasLast && last.available !== false ? `${Math.round(Number(last.score || 0) * 100)}% match · ${Math.round(Number(last.threshold ?? this._globalDraft?.wake_verifier_threshold ?? 0.85) * 100)}% required` : "—"}</span></div>
-          <div class="fact"><label>STT latency</label><span>${hasLast ? `${Number(last.stt_ms || 0).toFixed(1)} ms` : "—"}</span></div>
-          <div class="fact"><label>STT reason</label><span>${escapeHtml(reason)}</span></div>
-          <div class="fact"><label>Last satellite report</label><span>${escapeHtml(deviceOutcome)}</span></div>
-        </div>
-        <div class="transcript">${escapeHtml(last.transcript ? `“${last.transcript}”` : "No transcript yet")}</div>
-      </article>
-    `;
+    return `<tr>
+      <th scope="row">
+        <strong>${escapeHtml(device.name)}</strong>
+        <small class="${["Observe", "Enforcing"].includes(status) ? "verifier-status-active" : ""}">${escapeHtml(status)}</small>
+        <small>${escapeHtml(pipeline.name || "Preferred Assist pipeline")}</small>
+      </th>
+      <td>
+        <strong>${checks} checks</strong>
+        ${checks ? `<small>${this.sttMatches(verifier)} matched · ${Number(counts.rejections || 0)} mismatched</small>` : ""}
+        ${unavailable ? `<small>${unavailable} continued without a result</small>` : ""}
+      </td>
+      <td>
+        ${hasLast ? `<strong>${escapeHtml(lastCheck)}</strong>` : "<small>No checks recorded</small>"}
+        ${transcript ? `<small>${escapeHtml(transcript)}</small>` : ""}
+        <small>Engine ${escapeHtml(pipeline.stt_engine || "not configured")} · Expected ${escapeHtml(verifier.target_phrase || "phrase unknown")}</small>
+        ${hasLast && last.available === false ? `<small>${escapeHtml(String(last.reason).replaceAll("_", " "))}</small>` : ""}
+        ${verifier.supported && (mode !== "off" || deviceReason) ? `<small>Last satellite report · ${escapeHtml(deviceOutcome)}</small>` : ""}
+      </td>
+    </tr>`;
   }
 
   fieldVisible(field, values) {
@@ -3218,6 +3257,7 @@ class TaterSatellitePanel extends HTMLElement {
     const common = `data-setting="${escapeHtml(field.key)}" data-scope="${scope}"`;
     if (field.type === "percentage_range" || field.type === "duration_range") {
       const duration = field.type === "duration_range";
+      const compact = field.compact_range;
       const minimum = Number(field.min ?? (duration ? 500 : 0.5));
       const maximum = Number(field.max ?? (duration ? 2000 : 1));
       const step = Number(field.step ?? (duration ? 100 : 0.01));
@@ -3228,10 +3268,11 @@ class TaterSatellitePanel extends HTMLElement {
         <div class="percentage-range-field">
           <div class="percentage-range-head"><span>${escapeHtml(field.label)}</span><output>${format(numericValue)}</output></div>
           <input type="range" ${common} aria-label="${escapeHtml(field.label)}" aria-valuetext="${format(numericValue)}" data-range-format="${duration ? "milliseconds" : "percent"}" min="${minimum}" max="${maximum}" step="${step}" value="${numericValue}">
-          <div class="percentage-range-scale"><span>${format(minimum)} · ${escapeHtml(field.min_label || (duration ? "shorter wait" : "more tolerant"))}</span><span>${format(maximum)} · ${escapeHtml(field.max_label || (duration ? "more time to verify" : "exact match"))}</span></div>
+          ${compact ? "" : `<div class="percentage-range-scale"><span>${format(minimum)} · ${escapeHtml(field.min_label || (duration ? "shorter wait" : "more tolerant"))}</span><span>${format(maximum)} · ${escapeHtml(field.max_label || (duration ? "more time to verify" : "exact match"))}</span></div>`}
           <div class="percentage-range-footer">
             <small>${escapeHtml(field.description || "")}</small>
-            <button type="button" data-reset-setting="${escapeHtml(field.key)}" data-reset-scope="${scope}" data-reset-value="${defaultValue}" ${numericValue === defaultValue ? "disabled" : ""}>Reset to ${format(defaultValue)}</button>
+            <button type="button" ${compact ? `class="verifier-quiet" aria-label="Reset ${escapeHtml(field.label.toLowerCase())}"` : ""}
+              data-reset-setting="${escapeHtml(field.key)}" data-reset-scope="${scope}" data-reset-value="${defaultValue}" ${numericValue === defaultValue ? "disabled" : ""}>${compact ? "Reset" : `Reset to ${format(defaultValue)}`}</button>
           </div>
         </div>
       `;
@@ -3660,6 +3701,7 @@ class TaterSatellitePanel extends HTMLElement {
     }));
     root.querySelector('[data-action="save-vision"]')?.addEventListener("click", () => this.run(async () => {
       const settings = pickSettings(this._visionDraft, new Set([...VISION_SETTING_KEYS].filter((key) => !key.endsWith("_set"))));
+      settings.vision_provider = this.visionProvider();
       const result = await this.api("POST", "vision/settings", { settings });
       this._data.tater_assistant.settings = result.settings;
       this._visionDraft = pickSettings(result.settings, VISION_SETTING_KEYS);
@@ -4250,6 +4292,17 @@ class TaterSatellitePanel extends HTMLElement {
         }),
         "STT tuning saved.",
         ["verifier"],
+      ),
+    );
+    root.querySelector('[data-action="reset-verifier-stats"]')?.addEventListener("click", () =>
+      this.confirmAction(
+        "Reset STT statistics?",
+        "Clear the bridge’s STT counts and last STT results for all satellites.",
+        "Reset STT statistics",
+        () => this.run(
+          () => this.api("POST", "settings/verifier", { action: "reset_statistics" }),
+          "STT statistics reset.",
+        ),
       ),
     );
     root.querySelector("[data-save-shared-wake]")?.addEventListener("click", () =>

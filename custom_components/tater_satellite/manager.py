@@ -449,10 +449,7 @@ class SatelliteRuntime:
         self.intercom_session: dict[str, Any] = {}
         self.ota = OtaState()
         self.connection_generation = 0
-        self.wake_verifier_count = 0
-        self.wake_verifier_rejections = 0
-        self.wake_verifier_fail_open = 0
-        self.wake_verifier_last: dict[str, Any] = {}
+        self.clear_wake_verifier_statistics()
         self.wake_audio_assembler = None
         self.wake_capture_relay_running = False
         self.settings_sync_state = "never"
@@ -631,6 +628,13 @@ class SatelliteRuntime:
                 self.audio_queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
+
+    def clear_wake_verifier_statistics(self) -> None:
+        """Clear the bridge-side STT counters for this satellite."""
+        self.wake_verifier_count = 0
+        self.wake_verifier_rejections = 0
+        self.wake_verifier_fail_open = 0
+        self.wake_verifier_last: dict[str, Any] = {}
 
     def record_wake_verifier_result(self, result: dict[str, Any]) -> None:
         """Record one server-side wake-verifier decision."""
@@ -2403,6 +2407,12 @@ class TaterSatelliteManager:
             allowed_keys=TRAINER_SETTING_KEYS,
             label="trainer",
         )
+
+    def reset_wake_verifier_statistics(self) -> None:
+        """Clear bridge-side STT verification history for every satellite."""
+        for runtime in self.runtimes.values():
+            runtime.clear_wake_verifier_statistics()
+            runtime.notify()
 
     async def async_set_wake_verifier_mode(
         self, kind: str, mode: str, *, device_id: str = ""

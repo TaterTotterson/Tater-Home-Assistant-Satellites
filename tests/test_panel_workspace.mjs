@@ -639,10 +639,38 @@ test('vision can follow Base or reveal a dedicated compatible endpoint', () => {
   assert.doesNotMatch(models, /data-vision-setting="vision_base_url"/);
 
   panel._visionDraft.vision_provider = 'openai_compatible';
+  panel._data.tater_assistant.settings.vision_provider = 'openai_compatible';
   panel._data.tater_assistant.ready.vision = { ok: false, missing: ['Vision model'] };
   models = panel.renderVision();
   assert.match(models, /data-vision-setting="vision_base_url"[\s\S]*data-vision-setting="vision_model"[\s\S]*data-vision-setting="vision_api_key"/);
   assert.match(models, /Finish Vision setup[\s\S]*Vision model/);
+});
+
+test('Home Assistant mode shows the dedicated Vision form and switches providers only on save', async () => {
+  const panel = fixture();
+  Object.assign(panel._data.tater_assistant.settings, {
+    assistant_mode: 'home_assistant', vision_provider: 'base', vision_base_url: 'http://vision.local/v1', vision_model: 'image-model',
+  });
+  panel._data.tater_assistant.ready.vision = { ok: true, missing: [], provider: 'base' };
+  panel.syncDrafts(panel._data);
+  const html = panel.renderVision();
+  assert.doesNotMatch(html, /Same as Base|Different endpoint|Reuse the Base model|data-tater-vision-provider/);
+  assert.match(html, /data-vision-setting="vision_base_url"[^>]*value="http:\/\/vision\.local\/v1"/);
+  assert.match(html, /Using saved settings/);
+  assert.equal(panel._visionDraft.vision_provider, 'base');
+
+  const save = {};
+  controls(panel, { '[data-action="save-vision"]': save });
+  let request;
+  panel.api = async (...args) => {
+    request = args;
+    return { settings: { ...panel._data.tater_assistant.settings, ...args[2].settings } };
+  };
+  panel.run = async action => action();
+  await save.listeners.click();
+  assert.deepEqual(request, ['POST', 'vision/settings', { settings: {
+    vision_provider: 'openai_compatible', vision_base_url: 'http://vision.local/v1', vision_model: 'image-model',
+  } }]);
 });
 
 test('shared Vision drafts survive polling and cannot overwrite other assistant edits', async () => {
@@ -682,7 +710,7 @@ test('Awareness keeps simple camera trigger destination fields and monitor draft
   assert.match(html, /data-awareness-setting="trigger_entity"/);
   assert.match(html, /data-tab="vision"/);
   panel._tab = 'vision';
-  assert.match(panel.renderBody(), /configure Vision without setting up Mini-Tater/);
+  assert.match(panel.renderBody(), /data-vision-setting="vision_base_url"/);
 });
 
 test('Awareness save and test use the saved monitor identity', async () => {
@@ -1085,10 +1113,8 @@ test('wake-check wait slider shows milliseconds and saves a numeric live timeout
   const panel = fixture();
   panel._globalDraft.wake_verifier_timeout_ms = 1200;
   const html = panel.renderVerifier();
-  assert.match(html, /Wait for wake check[\s\S]*<output>1200 ms<\/output>/);
-  assert.match(html, /500 ms · shorter wait/);
-  assert.match(html, /2000 ms · more time to verify/);
-  assert.match(html, /Reset to 500 ms/);
+  assert.match(html, /Wake-check wait[\s\S]*<output>1200 ms<\/output>/);
+  assert.match(html, /aria-label="Reset wake-check wait"\s+data-reset-setting="wake_verifier_timeout_ms"[^>]*data-reset-value="500"/);
   assert.match(html, /type="range"[^>]*data-setting="wake_verifier_timeout_ms"[^>]*min="500"[^>]*max="2000"[^>]*step="100"/);
   const output = {};
   const slider = {
@@ -1116,9 +1142,7 @@ test('wake-check wait slider shows milliseconds and saves a numeric live timeout
 test('verification audio window keeps its own labels, draft, reset, and numeric save', async () => {
   const panel = fixture();
   let html = panel.renderVerifier();
-  assert.match(html, /Verification audio window[\s\S]*<output>1000 ms<\/output>/);
-  assert.match(html, /500 ms · shorter clip/);
-  assert.match(html, /2000 ms · more audio context/);
+  assert.match(html, /Audio window[\s\S]*<output>1000 ms<\/output>/);
   assert.match(html, /type="range"[^>]*data-setting="wake_verifier_window_ms"[^>]*min="500"[^>]*max="2000"[^>]*step="100"/);
   const output = {};
   const slider = {
@@ -1137,7 +1161,7 @@ test('verification audio window keeps its own labels, draft, reset, and numeric 
   assert.equal(panel._globalDraft.wake_verifier_timeout_ms, 500, 'clip length does not change the result wait');
   assert.equal(panel.isScopeDirty('verifier'), true);
   html = panel.renderVerifier();
-  assert.match(html, /Verification audio window[\s\S]*<output>2000 ms<\/output>/);
+  assert.match(html, /Audio window[\s\S]*<output>2000 ms<\/output>/);
   assert.match(html, /data-reset-setting="wake_verifier_window_ms"[^>]*data-reset-value="1000"/);
   let request;
   panel.api = async (...args) => { request = args; };
@@ -1165,7 +1189,9 @@ test('STT mismatch and the satellite timeout outcome remain separate', () => {
   };
   let html = panel.renderVerifierDevice(device);
   assert.match(html, /STT mismatch/);
-  assert.match(html, /3 STT checks/);
+  assert.match(html, /3 checks/);
+  assert.match(html, /0 matched · 2 mismatched/);
+  assert.match(html, /1 continued without a result/);
   assert.match(html, /Last satellite report[\s\S]*Timed out — listening allowed/);
   assert.doesNotMatch(html, /Wake blocked/);
   device.wake_verifier.device.last_reason = 'transcript_mismatch';
@@ -1851,20 +1877,36 @@ test('Surprise me requests an original layout and scoped edits send explicit ind
   assert.match(panel._studio.render(),/Everything outside it stays unchanged/);
 });
 
-test('on-device wake results are first and show whether each satellite enforced', () => {
+test('wake verifier shows tuning and both results tables directly and labels each mode', () => {
   const panel = fixture();
   const counts = {observed: 2, would_accept: 1, would_reject: 1, skipped: 0, failures: 0};
   panel._data.devices[0].room_verifier = {...counts, mode: 'enforce', status: 'Enforcing', last_result: 'Rejected'};
   panel._data.devices[1].room_verifier = {...counts, mode: 'observe', status: 'Observe', last_result: 'Would reject'};
   const html = panel.renderVerifier();
-  const onDevice = html.indexOf('On-device wake verification');
-  const stt = html.indexOf('STT Wake Verification');
-  assert.ok(onDevice >= 0 && stt > onDevice);
+  const tuning = html.indexOf('STT tuning</h2>');
+  const onDevice = html.indexOf('aria-label="On-device wake verification results"');
+  const stt = html.indexOf('aria-label="STT wake verification results"');
+  assert.ok(tuning >= 0 && onDevice > tuning && stt > onDevice);
+  assert.doesNotMatch(html, /<details/);
   const onDeviceHtml = html.slice(onDevice, stt);
-  assert.match(onDeviceHtml, /Enforcing[\s\S]*?<label>Accepted<\/label>[\s\S]*?<label>Rejected<\/label>[\s\S]*?>Rejected<\/span>/);
-  assert.match(onDeviceHtml, /Observe[\s\S]*?<label>Would accept<\/label>[\s\S]*?<label>Would reject<\/label>[\s\S]*?>Would reject<\/span>/);
+  assert.match(onDeviceHtml, /Enforcing[\s\S]*?1 accepted · 1 rejected[\s\S]*?>Rejected<\/strong>/);
+  assert.match(onDeviceHtml, /Observe[\s\S]*?1 would accept · 1 would reject[\s\S]*?>Would reject<\/strong>/);
   const offDevice = {...panel._data.devices[0], room_verifier: {...counts, mode: 'off', status: 'Off'}};
-  assert.match(panel.renderRoomVerifier([offDevice]), />Off<\/span>[\s\S]*?<label>Passed<\/label>[\s\S]*?<label>Failed<\/label>/);
+  assert.match(panel.renderRoomVerifier([offDevice]), />Off<\/small>[\s\S]*?1 passed · 1 failed/);
+});
+
+test('resetting STT statistics prompts for confirmation before calling the bridge', async () => {
+  const panel = fixture();
+  const reset = {};
+  controls(panel, { '[data-action="reset-verifier-stats"]': reset });
+  const calls = [];
+  panel.api = async (...args) => { calls.push(args); };
+  panel.run = async (action) => action();
+  reset.listeners.click();
+  assert.equal(panel._confirmation.title, 'Reset STT statistics?');
+  assert.deepEqual(calls, []);
+  await panel._confirmation.action();
+  assert.deepEqual(calls, [['POST', 'settings/verifier', { action: 'reset_statistics' }]]);
 });
 
 test('wake verifier controls apply to all satellites or one independently', async () => {

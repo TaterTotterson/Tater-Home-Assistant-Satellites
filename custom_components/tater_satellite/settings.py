@@ -70,6 +70,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "oww_patience": 3,
     "nww_threshold": 0.99,
     "nww_patience": 3,
+    "room_verifier_enabled": True,
     "wake_verifier_mode": "off",
     "wake_verifier_phrase": "",
     "wake_verifier_phrase_url": "",
@@ -174,6 +175,7 @@ FIRMWARE_SETTING_KEYS = {
     "oww_patience",
     "nww_threshold",
     "nww_patience",
+    "room_verifier_enabled",
     "wake_verifier_mode",
     "wake_verifier_window_ms",
     "wake_verifier_timeout_ms",
@@ -1413,6 +1415,7 @@ _BOOL_KEYS = {
     "nww_tuning_override_enabled",
     "capture_wake_audio",
     "capture_close_misses",
+    "room_verifier_enabled",
     "wake_sound_enabled",
     "aec_enabled",
     "continued_chat",
@@ -1973,6 +1976,8 @@ def firmware_payload(
     }
     if (capabilities or {}).get("ble_continuous_scan") is not True:
         payload.pop("ble_continuous_scan", None)
+    if (capabilities or {}).get("room_verifier_toggle") is not True:
+        payload.pop("room_verifier_enabled", None)
     for key in DEVICE_ACTIVATION_KEYS:
         if not supports_activation_controls(board, capabilities) or key not in settings:
             payload.pop(key, None)

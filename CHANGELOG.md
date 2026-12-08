@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.46
+
+- **Wake Verifier page.** Manage on-device and STT wake verification together, with live status and results for each satellite.
+- **Defaults and individual overrides.** Apply a mode to all satellites or set it per satellite. For STT-only verification, turn On-device off and set STT to On. STT Observe mode records decisions, and STT tuning has its own save action.
+- **TV Nearby follows your verifier settings.** Choose which checks run from Wake Verifier.
+- **Satellite firmware updates.** The on-device toggle requires updated firmware and a wake bundle that includes a verifier. The Atom Echo uses the STT controls. [Tater Native 0.9.1](https://github.com/TaterTotterson/Tater-Native-Firmware/releases/tag/native-0.9.1) · [Tater Echo 5.1.1](https://github.com/TaterTotterson/Tater-Echo-Firmware/releases/tag/v5.1.1)
+
 ## 1.4.45
 
 - **On-device wake verification.** See each satellite's verifier status, accepted and rejected wakes, last score and timing. A bundle without a verifier reports **Off**.

@@ -183,6 +183,7 @@ _SETTINGS_WIRE_GROUPS = (
         "capture_close_misses",
         "close_miss_threshold",
         "trainer_app_url",
+        "room_verifier_enabled",
         "wake_verifier_mode",
         "wake_verifier_window_ms",
         "wake_verifier_timeout_ms",
@@ -353,6 +354,12 @@ def _room_verifier_snapshot(wake_engine: dict[str, Any], connected: bool) -> dic
 
     if not connected:
         status = "Offline"
+    elif report.get("enabled") is False:
+        status = "Disabled"
+    elif report.get("enabled") is True and report.get("last_error"):
+        status = "Unavailable"
+    elif report.get("profile_available") is False and not failures:
+        status = "No verifier in wake model"
     elif mode == "off":
         status = "Off"
     elif report.get("ready") is True:
@@ -883,6 +890,7 @@ class SatelliteRuntime:
             "wake_verifier": {
                 "supported": (
                     "wake_verifier_mode" in live
+                    or bool(self.capabilities.get("wake_verifier") or self.capabilities.get("wake_audio_streaming_version"))
                     or bool(device_verifier)
                     or bool(self.wake_verifier_last)
                 ),
@@ -1950,8 +1958,6 @@ class TaterSatelliteManager:
             keys.update(_WAKE_MODEL_SETTING_KEYS)
         if keys.intersection(_WAKE_SOUND_SETTING_KEYS):
             keys.update(_WAKE_SOUND_SETTING_KEYS)
-        if keys.intersection(_GLOBAL_WAKE_VERIFIER_KEYS):
-            keys.update(_GLOBAL_WAKE_VERIFIER_KEYS)
         return keys
 
     def shared_wake_settings(self) -> dict[str, Any]:
@@ -2398,15 +2404,58 @@ class TaterSatelliteManager:
             label="trainer",
         )
 
+    async def async_set_wake_verifier_mode(
+        self, kind: str, mode: str, *, device_id: str = ""
+    ) -> dict[str, Any]:
+        """Apply a verifier mode to all satellites or set one override."""
+        value: str | bool
+        if kind == "room":
+            key = "room_verifier_enabled"
+            allowed = {"on", "off"}
+            value = mode == "on"
+        elif kind == "stt":
+            key = "wake_verifier_mode"
+            allowed = {"off", "observe", "enforce"}
+            value = mode
+        else:
+            raise ValueError("Choose on-device or STT verification.")
+        if mode not in allowed and (not device_id or mode != "inherit"):
+            raise ValueError("Choose a valid verifier mode.")
+        if not device_id:
+            return await self._async_set_global_setting_group(
+                {key: value}, allowed_keys={key}, label="Wake verifier", reset_override_keys={key}
+            )
+
+        runtime = self.runtimes.get(device_id)
+        if runtime is None:
+            raise KeyError("Satellite not found")
+        if kind == "room" and runtime.capabilities.get("room_verifier_toggle") is not True:
+            raise ValueError("This satellite's firmware does not support on-device verifier control.")
+        overrides = dict(runtime.record.get("overrides") or {})
+        if mode == "inherit":
+            overrides.pop(key, None)
+        else:
+            overrides[key] = value
+        runtime.record["overrides"] = overrides
+        await self.async_save()
+        if runtime.connected and not await self.async_push_settings(runtime):
+            raise RuntimeError(
+                f"Settings were saved, but they could not be sent to {runtime.name}."
+            )
+        runtime.notify()
+        return runtime.public_snapshot()
+
     async def async_set_wake_verifier_settings(
         self,
         values: dict[str, Any],
     ) -> dict[str, Any]:
         """Save STT wake-check settings through their dedicated API."""
-        mode = text(values.get("wake_verifier_mode")).lower().replace("-", "_")
-        if mode not in {"off", "observe", "enforce"}:
-            raise ValueError("Unsupported STT wake-check mode.")
-        patch: dict[str, Any] = {"wake_verifier_mode": mode}
+        patch: dict[str, Any] = {}
+        if "wake_verifier_mode" in values:
+            mode = text(values["wake_verifier_mode"]).lower().replace("-", "_")
+            if mode not in {"off", "observe", "enforce"}:
+                raise ValueError("Unsupported STT wake-check mode.")
+            patch["wake_verifier_mode"] = mode
         if "wake_verifier_threshold" in values:
             try:
                 threshold = float(values["wake_verifier_threshold"])
@@ -2448,6 +2497,7 @@ class TaterSatelliteManager:
         *,
         allowed_keys: set[str],
         label: str,
+        reset_override_keys: set[str] | None = None,
     ) -> dict[str, Any]:
         """Save one allowlisted global settings form and push it live."""
         values = {
@@ -2467,7 +2517,7 @@ class TaterSatelliteManager:
         changed_keys = {
             key for key, value in next_settings.items() if value != current.get(key)
         }
-        override_keys = self._global_override_keys(changed_keys)
+        override_keys = self._global_override_keys(changed_keys) | (reset_override_keys or set())
         self.data["global_settings"] = next_settings
         if override_keys:
             for runtime in self.runtimes.values():
@@ -3058,8 +3108,7 @@ class TaterSatelliteManager:
                     state = runtime.wake_audio_assembler = (websocket, wake_audio_stream.ChunkAssembler())
                 events = state[1].feed(data)
                 if events.get("verify"):
-                    await self._async_handle_wake_verifier_packet(runtime, events["verify"], websocket,
-                        _mode_override="enforce" if events["verify"][6] & 1 else "observe")
+                    await self._async_handle_wake_verifier_packet(runtime, events["verify"], websocket)
                 packet = events.get("capture")
                 if packet is None:
                     return
@@ -3100,8 +3149,7 @@ class TaterSatelliteManager:
 
         tasks = []
         if packet["verify"]:
-            tasks.append(self._async_handle_wake_verifier_packet(runtime, wake_audio_stream.verifier_packet(packet), websocket,
-                _mode_override="enforce" if packet["enforce"] else "observe"))
+            tasks.append(self._async_handle_wake_verifier_packet(runtime, wake_audio_stream.verifier_packet(packet), websocket))
         if packet["capture_event"]:
             tasks.append(upload())
         await asyncio.gather(*tasks)
@@ -3111,14 +3159,13 @@ class TaterSatelliteManager:
         runtime: SatelliteRuntime,
         data: bytes,
         websocket: web.WebSocketResponse,
-        _mode_override: str | None = None,
     ) -> None:
         """Verify one pre-wake audio clip without blocking the socket reader."""
         if bytes(data[:4]) in {b"TWA1", b"TWA2", b"TWA3"}:
             await self._async_handle_streamed_wake_audio(runtime, data, websocket)
             return
         settings = runtime.effective_settings()
-        mode = _mode_override or text(settings.get("wake_verifier_mode")).lower()
+        mode = text(settings.get("wake_verifier_mode")).lower()
         phrase = self.wake_verifier_phrase(runtime)
         if mode not in {"observe", "enforce"}:
             result = unavailable_result(
@@ -3142,8 +3189,11 @@ class TaterSatelliteManager:
             async with runtime.send_lock:
                 if runtime.websocket is not websocket or websocket.closed:
                     return
-                await websocket.send_json(envelope("wake.verify.result", result))
+                device_result = {**result, "accepted": True} if mode == "observe" and result.get("enforce") else result
+                await websocket.send_json(envelope("wake.verify.result", device_result))
         except (ConnectionError, RuntimeError):
+            return
+        if mode not in {"observe", "enforce"}:
             return
         runtime.record_wake_verifier_result(result)
         _LOGGER.info(

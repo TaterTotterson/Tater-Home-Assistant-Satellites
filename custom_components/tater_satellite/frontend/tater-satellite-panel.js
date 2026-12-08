@@ -35,7 +35,6 @@ const TRAINER_SETTING_KEYS = new Set([
   "trainer_app_url",
 ]);
 const WAKE_VERIFIER_SETTING_KEYS = new Set([
-  "wake_verifier_mode",
   "wake_verifier_threshold",
   "wake_verifier_window_ms",
   "wake_verifier_timeout_ms",
@@ -53,7 +52,7 @@ const WORKSPACE_PAGES = [
   { id: "bluetooth", label: "Bluetooth", icon: "bluetooth", group: "Your home", description: "Discover and connect Bluetooth devices through a satellite." },
   { id: "dashboard-studio", label: "Dashboard Studio", icon: "view-dashboard-edit-outline", group: "Your home", description: "Design and refine your Home Assistant dashboards with your own AI model." },
   { id: "defaults", label: "Voice defaults", icon: "microphone", group: "Voice & wake", description: "One shared wake profile, with clear defaults for every satellite." },
-  { id: "verifier", label: "STT wake check", icon: "text-recognition", group: "Voice & wake", description: "Confirm wake words through each satellite’s Assist pipeline." },
+  { id: "verifier", label: "Wake Verifier", icon: "text-recognition", group: "Voice & wake", description: "Manage on-device and STT wake verification across your satellites." },
   { id: "arbitration", label: "Wake arbitration", icon: "access-point-check", group: "Voice & wake", description: "Choose one satellite to handle a wake when several hear you." },
   { id: "trainer", label: "Wake Word Trainer", icon: "school-outline", group: "Voice & wake", description: "Link your trainer and publish wake words to your satellites." },
   { id: "firmware", label: "Firmware & recovery", icon: "package-variant-closed-check", group: "Maintenance", description: "Update wirelessly or prepare a board-specific USB installer." },
@@ -1204,6 +1203,13 @@ class TaterSatellitePanel extends HTMLElement {
       .percentage-range-footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
       .percentage-range-footer small { color: var(--secondary-text-color); line-height: 1.4; }
       .percentage-range-footer button { flex: 0 0 auto; }
+      .verifier-scope-controls .card { display: grid; align-content: start; gap: 8px; }
+      .verifier-scope-controls .row-actions { flex-wrap: wrap; margin-top: 4px; }
+      .verifier-scope-table { overflow-x: auto; }
+      .verifier-scope-table table { width: 100%; border-collapse: collapse; }
+      .verifier-scope-table th, .verifier-scope-table td { padding: 8px; text-align: left; border-bottom: 1px solid var(--workspace-line); }
+      .verifier-scope-table th small { display: block; }
+      .verifier-scope-table td select { max-width: 100%; }
       .verifier-device.rejected { border-color: color-mix(in srgb, var(--error-color) 55%, var(--divider-color)); }
       .verifier-device.fail-open { border-color: color-mix(in srgb, #e5a323 55%, var(--divider-color)); }
       .badge.rejected { color: var(--error-color); background: color-mix(in srgb, var(--error-color) 14%, transparent); }
@@ -2784,6 +2790,7 @@ class TaterSatellitePanel extends HTMLElement {
           const fields = (section.fields || [])
             .filter((field) => !(field.scopes || []).length || field.scopes.includes(scope))
             .filter((field) => !field.override_control)
+            .filter((field) => !(sectionFilter.excludeFields || []).includes(field.key))
             .filter((field) => !(scope === "wake" && field.key === "wake_detector_mode"))
             .filter((field) => !(field.include_boards || []).length || field.include_boards.includes(boardKey))
             .filter((field) => !(field.exclude_boards || []).includes(boardKey))
@@ -2958,6 +2965,48 @@ class TaterSatellitePanel extends HTMLElement {
     `;
   }
 
+  renderVerifierControls(devices) {
+    const settings = this._data.global_settings || {};
+    const roomMode = settings.room_verifier_enabled === false ? "off" : "on";
+    const sttMode = settings.wake_verifier_mode || "off";
+    const labels = { on: "On", off: "Off", observe: "Observe", enforce: "On" };
+    const disabled = this._loading ? "disabled" : "";
+    const button = (kind, mode, text) =>
+      `<button type="button" data-verifier-kind="${kind}" data-verifier-mode="${mode}" ${disabled}>${text}</button>`;
+    const selection = (device, kind, mode, defaultMode, options) => `
+      <select data-verifier-device="${escapeHtml(device.device_id)}" data-verifier-kind="${kind}"
+          aria-label="${escapeHtml(device.name)} ${kind === "room" ? "on-device" : "STT"} wake verification" ${disabled}>
+        <option value="inherit" ${mode === "inherit" ? "selected" : ""}>Use default (${labels[defaultMode]})</option>
+        ${options.map((value) => `<option value="${value}" ${mode === value ? "selected" : ""}>${labels[value]}</option>`).join("")}
+      </select>`;
+    return `
+      <section class="card section-card">
+        <h2>Verification controls</h2>
+        <p class="section-description">On-device verification uses the satellite’s wake bundle. STT verification uses its Assist pipeline. Using both can add delay.</p>
+        <div class="grid verifier-scope-controls">
+          <div class="card"><h3>On-device verification</h3><div class="muted">Default for compatible satellites · ${labels[roomMode]}</div>
+            <div class="row-actions">${button("room", "on", "Turn on for all")}${button("room", "off", "Turn off for all")}</div>
+          </div>
+          <div class="card"><h3>STT verification</h3><div class="muted">Default for satellites · ${labels[sttMode]}</div>
+            <div class="row-actions">${button("stt", "enforce", "Turn on for all")}${button("stt", "off", "Turn off for all")}${button("stt", "observe", "Observe on all")}</div>
+          </div>
+        </div>
+        <p class="muted">Applying a mode to all clears individual overrides for that verifier.</p>
+        ${devices.length ? `<div class="verifier-scope-table"><table aria-label="Wake verifier settings by satellite">
+          <thead><tr><th>Satellite</th><th>On-device</th><th>STT</th></tr></thead><tbody>
+          ${devices.map((device) => {
+            const overrides = device.overrides || {};
+            const caps = device.capabilities || {};
+            const room = typeof overrides.room_verifier_enabled === "boolean" ? (overrides.room_verifier_enabled ? "on" : "off") : "inherit";
+            const stt = overrides.wake_verifier_mode || "inherit";
+            return `<tr><th scope="row">${escapeHtml(device.name)}${device.connected ? "" : '<small class="muted">Offline</small>'}</th>
+              <td>${caps.room_verifier_toggle === true ? selection(device, "room", room, roomMode, ["on", "off"]) : caps.wake_bundle_verifier_version || device.room_verifier ? "Update firmware" : "Unavailable"}</td>
+              <td>${device.wake_verifier?.supported ? selection(device, "stt", stt, sttMode, ["off", "observe", "enforce"]) : "Unavailable"}</td></tr>`;
+          }).join("")}
+          </tbody></table></div>` : '<p class="muted">Pair a satellite to set its verifier modes.</p>'}
+      </section>`;
+  }
+
   renderRoomVerifier(devices) {
     const reports = devices.filter((device) => device.room_verifier);
     const countLabels = {
@@ -3012,6 +3061,7 @@ class TaterSatellitePanel extends HTMLElement {
       { checks: 0, accepted: 0, rejected: 0, failOpen: 0 },
     );
     return `
+      ${this.renderVerifierControls(devices)}
       ${this.renderRoomVerifier(devices)}
       <section class="card section-card trainer-hero">
         <div class="trainer-head">
@@ -3034,7 +3084,7 @@ class TaterSatellitePanel extends HTMLElement {
           <strong>Observe</strong> records results without blocking wakes. <strong>Enabled</strong> blocks mismatches when the result arrives within your selected wait, but allows listening after timeouts or STT errors. A mismatch is the STT decision; the last satellite report below shows whether the device blocked the wake or allowed listening. The expected phrase follows the active wake word, a custom JSON manifest, or the latest trainer publish automatically.
         </div>
       </section>
-      ${this.renderSettingsSections(this._globalDraft || {}, "global", null, { include: ["verifier"] })}
+      ${this.renderSettingsSections(this._globalDraft || {}, "global", null, { include: ["verifier"], excludeFields: ["wake_verifier_mode"] })}
       <div class="editor-head">
         <div>
           <h2>Results by Satellite</h2>
@@ -3048,7 +3098,7 @@ class TaterSatellitePanel extends HTMLElement {
       }
       ${this.renderDraftFooter("verifier", `
         <button data-action="reset-draft">Discard changes</button>
-        <button class="primary" data-action="save-verifier" ${this._loading ? "disabled" : ""}>Apply to all satellites</button>
+        <button class="primary" data-action="save-verifier" ${this._loading ? "disabled" : ""}>Save STT tuning</button>
       `)}
     `;
   }
@@ -4177,12 +4227,28 @@ class TaterSatellitePanel extends HTMLElement {
         ["arbitration"],
       ),
     );
+    root.querySelectorAll("button[data-verifier-mode]").forEach((button) =>
+      button.addEventListener("click", () => this.run(
+        () => this.api("POST", "settings/verifier", {
+          kind: button.dataset.verifierKind, mode: button.dataset.verifierMode,
+        }),
+        "Wake verifier mode applied to all satellites.",
+      )),
+    );
+    root.querySelectorAll("select[data-verifier-device]").forEach((select) =>
+      select.addEventListener("change", () => this.run(
+        () => this.api("POST", "settings/verifier", {
+          kind: select.dataset.verifierKind, mode: select.value, device_id: select.dataset.verifierDevice,
+        }),
+        "Wake verifier mode saved for this satellite.",
+      )),
+    );
     root.querySelector('[data-action="save-verifier"]')?.addEventListener("click", () =>
       this.run(
         () => this.api("POST", "settings/verifier", {
           settings: pickSettings(this._globalDraft, WAKE_VERIFIER_SETTING_KEYS),
         }),
-        "STT wake verification updated for all satellites.",
+        "STT tuning saved.",
         ["verifier"],
       ),
     );

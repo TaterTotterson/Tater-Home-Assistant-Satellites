@@ -1866,3 +1866,28 @@ test('on-device wake results are first and show whether each satellite enforced'
   const offDevice = {...panel._data.devices[0], room_verifier: {...counts, mode: 'off', status: 'Off'}};
   assert.match(panel.renderRoomVerifier([offDevice]), />Off<\/span>[\s\S]*?<label>Passed<\/label>[\s\S]*?<label>Failed<\/label>/);
 });
+
+test('wake verifier controls apply to all satellites or one independently', async () => {
+  const panel = fixture();
+  const [echo, olderSat] = panel._data.devices;
+  echo.capabilities.room_verifier_toggle = true;
+  echo.overrides = { room_verifier_enabled: false };
+  echo.wake_verifier = { supported: true };
+  olderSat.capabilities.wake_bundle_verifier_version = 1;
+  olderSat.wake_verifier = { supported: true };
+  const html = panel.renderVerifier();
+  assert.match(html, /one on-device wake verification[\s\S]*?value="off" selected/);
+  assert.match(html, /two[\s\S]*?Update firmware[\s\S]*?two STT wake verification/);
+  const all = { dataset: { verifierKind: 'room', verifierMode: 'off' } };
+  const single = { value: 'observe', dataset: { verifierKind: 'stt', verifierDevice: 'one' } };
+  controls(panel, {}, { 'button[data-verifier-mode]': [all], 'select[data-verifier-device]': [single] });
+  const calls = [];
+  panel.api = async (...args) => { calls.push(args); };
+  panel.run = async action => action();
+  await all.listeners.click();
+  await single.listeners.change();
+  assert.deepEqual(calls, [
+    ['POST', 'settings/verifier', { kind: 'room', mode: 'off' }],
+    ['POST', 'settings/verifier', { kind: 'stt', mode: 'observe', device_id: 'one' }],
+  ]);
+});

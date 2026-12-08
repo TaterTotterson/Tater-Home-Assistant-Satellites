@@ -547,7 +547,15 @@ class WakeVerifierSettingsView(HomeAssistantView):
         if not isinstance(values, dict):
             values = body
         try:
-            saved = await _manager(request).async_set_wake_verifier_settings(values)
+            manager = _manager(request)
+            if "kind" in body:
+                saved = await manager.async_set_wake_verifier_mode(
+                    str(body.get("kind") or ""),
+                    str(body.get("mode") or ""),
+                    device_id=str(body.get("device_id") or ""),
+                )
+            else:
+                saved = await manager.async_set_wake_verifier_settings(values)
         except (KeyError, ValueError, RuntimeError) as err:
             raise web.HTTPBadRequest(text=str(err)) from err
         return self.json({"ok": True, "settings": saved})

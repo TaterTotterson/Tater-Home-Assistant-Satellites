@@ -68,7 +68,7 @@ def verifier_scope():
     return scope
 
 
-def settings_action():
+def settings_action(name="async_set_wake_verifier_settings"):
     tree = ast.parse((COMPONENT / "manager.py").read_text())
     cls = next(
         node
@@ -78,7 +78,7 @@ def settings_action():
     method = next(
         node
         for node in cls.body
-        if getattr(node, "name", "") == "async_set_wake_verifier_settings"
+        if getattr(node, "name", "") == name
     )
     scope = {
         "Any": object,
@@ -207,6 +207,40 @@ class WakeVerificationTests(unittest.IsolatedAsyncioTestCase):
                 "wake_verifier_timeout_ms": 1000,
             },
         )
+
+    async def test_verifier_modes_keep_device_overrides_independent(self):
+        save = settings_action("async_set_wake_verifier_mode")
+        device = SimpleNamespace(
+            record={}, connected=True, capabilities={"room_verifier_toggle": True},
+            notify=Mock(), public_snapshot=Mock(return_value={}),
+        )
+        manager = SimpleNamespace(
+            runtimes={"kitchen": device}, async_save=AsyncMock(),
+            async_push_settings=AsyncMock(return_value=True),
+            _async_set_global_setting_group=AsyncMock(return_value={}),
+        )
+        await save(manager, "room", "off", device_id="kitchen")
+        await save(manager, "stt", "observe", device_id="kitchen")
+        self.assertEqual(device.record["overrides"], {
+            "room_verifier_enabled": False, "wake_verifier_mode": "observe",
+        })
+        await save(manager, "room", "inherit", device_id="kitchen")
+        self.assertEqual(device.record["overrides"], {"wake_verifier_mode": "observe"})
+        await save(manager, "stt", "off")
+        manager._async_set_global_setting_group.assert_awaited_once_with(
+            {"wake_verifier_mode": "off"}, allowed_keys={"wake_verifier_mode"},
+            label="Wake verifier", reset_override_keys={"wake_verifier_mode"},
+        )
+        device.capabilities.clear()
+        with self.assertRaisesRegex(ValueError, "firmware"):
+            await save(manager, "room", "on", device_id="kitchen")
+
+    async def test_stt_tuning_can_be_saved_without_changing_mode(self):
+        save = settings_action()
+        group = AsyncMock(return_value={})
+        manager = SimpleNamespace(_async_set_global_setting_group=group)
+        await save(manager, {"wake_verifier_timeout_ms": 1000})
+        self.assertEqual(group.call_args.args[0], {"wake_verifier_timeout_ms": 1000})
 
     async def test_empty_provider_result_keeps_allowing_listening(self):
         scope = verifier_scope()

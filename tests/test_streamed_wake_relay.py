@@ -83,8 +83,7 @@ class Fixture:
     async def verify_native(self,selector,data,queue,websocket):
         self.verifications.append(data)
         await self.send_json({"type":"wake.verify.result","payload":{"request_id":99,"accepted":True,"available":True}})
-    async def verify_bridge(self,runtime,data,websocket,_mode_override=None):
-        assert _mode_override in {"observe","enforce"}
+    async def verify_bridge(self,runtime,data,websocket):
         await self.verify_native("",data,self.queue,websocket)
     async def handle(self,data):
         if NATIVE:await self.fn("native:atom",data,self.queue,self.ws)

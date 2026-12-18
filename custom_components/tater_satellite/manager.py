@@ -1758,9 +1758,10 @@ class TaterSatelliteManager:
         token = text(row.get("token"))
         if not filename or not token:
             return ""
+        # Relative model references keep the manifest directory, but lose its query.
         return (
-            f"{base_url}/api/tater/satellite/v1/assets/"
-            f"{asset_id}/{filename}?token={token}"
+            f"{base_url.rstrip('/')}{API_BASE_PATH}/assets/"
+            f"{asset_id}/{token}/{filename}"
         )
 
     def firmware_settings(self, device_id: str) -> dict[str, Any]:
@@ -2866,7 +2867,7 @@ class TaterSatelliteManager:
         if not isinstance(row, dict):
             return None
         expected = text(row.get("token"))
-        if not expected or not hmac.compare_digest(expected, text(token)):
+        if not expected or not token.isascii() or not hmac.compare_digest(expected, token):
             return None
         allowed = {
             text(row.get("filename")),

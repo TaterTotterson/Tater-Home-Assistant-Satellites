@@ -807,17 +807,19 @@ class AssetUploadView(HomeAssistantView):
 class AssetFileView(HomeAssistantView):
     """Serve a wake asset to paired firmware using an opaque URL."""
 
-    url = f"{API_BASE_PATH}/assets/{{asset_id}}/{{filename}}"
+    url = f"{API_BASE_PATH}/assets/{{asset_id}}/{{token}}/{{filename}}"
+    # Keep signed URLs issued before 1.4.48 valid until settings refresh.
+    extra_urls = [f"{API_BASE_PATH}/assets/{{asset_id}}/{{filename}}"]
     name = "api:tater_satellite:asset_file"
     requires_auth = False
 
     async def get(
-        self, request: web.Request, asset_id: str, filename: str
+        self, request: web.Request, asset_id: str, filename: str, token: str | None = None
     ) -> web.StreamResponse:
         """Serve an uploaded wake model manifest/model or WAV."""
-        resolved = _manager(request).asset_file(
-            asset_id, filename, str(request.query.get("token") or "")
-        )
+        if token is None:
+            token = request.query.get("token", "")
+        resolved = _manager(request).asset_file(asset_id, filename, token)
         if resolved is None:
             raise web.HTTPNotFound()
         path, content_type = resolved

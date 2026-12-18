@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.48
+
+- **Uploaded wake models.** Satellites now keep the download token when following the JSON link to the `.tflite` file. This fixes the “downloaded wake schema mismatch” error reported in [#32](https://github.com/TaterTotterson/Tater-Home-Assistant-Satellites/issues/32).
+- **Existing uploads.** The bridge sends updated links for saved wake models and sounds when satellites reconnect. No re-upload or satellite firmware update is needed.
+
 ## 1.4.47
 
 - **Wake Verifier layout.** STT tuning and both results tables are visible on the page. Each satellite shows its status, check counts, and last result together.

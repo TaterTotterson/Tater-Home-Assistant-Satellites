@@ -89,6 +89,7 @@ from .settings import (
     EQUALIZER_SETTING_KEYS,
     SETTINGS_SCHEMA,
     SHARED_WAKE_MODEL_SETTING_KEYS,
+    STT_VERIFIER_MODES,
     TRAINER_SETTING_KEYS,
     VOICE_DEFAULT_SETTING_KEYS,
     WAKE_FAMILIES,
@@ -775,11 +776,12 @@ class SatelliteRuntime:
             if isinstance(wake_engine.get("verifier"), dict)
             else {}
         )
+        effective = self.effective_settings()
         desired_settings = (
             self.manager.firmware_settings(self.device_id)
             if self.server_base_url
             else firmware_payload(
-                self.effective_settings(),
+                effective,
                 board=self.board,
                 capabilities=self.capabilities,
             )
@@ -882,7 +884,7 @@ class SatelliteRuntime:
                     else None
                 ),
             },
-            "settings": self.effective_settings(),
+            "settings": effective,
             "overrides": dict(self.record.get("overrides") or {}),
             "pipeline_id": text(self.record.get("pipeline_id")),
             "vad_sensitivity": text(self.record.get("vad_sensitivity")) or "default",
@@ -915,7 +917,7 @@ class SatelliteRuntime:
                     "fail_open": self.wake_verifier_fail_open,
                 },
                 "device": dict(device_verifier),
-                "mode": text(desired_settings.get("wake_verifier_mode")) or "off",
+                "mode": text(effective.get("wake_verifier_mode")) or "off",
                 "applied_mode": text(live.get("wake_verifier_mode")),
                 "target_phrase": self.manager.wake_verifier_phrase(self),
                 "pipeline": self.manager.pipeline_info(self),
@@ -2426,7 +2428,7 @@ class TaterSatelliteManager:
             value = mode == "on"
         elif kind == "stt":
             key = "wake_verifier_mode"
-            allowed = {"off", "observe", "enforce"}
+            allowed = STT_VERIFIER_MODES
             value = mode
         else:
             raise ValueError("Choose on-device or STT verification.")
@@ -2464,7 +2466,7 @@ class TaterSatelliteManager:
         patch: dict[str, Any] = {}
         if "wake_verifier_mode" in values:
             mode = text(values["wake_verifier_mode"]).lower().replace("-", "_")
-            if mode not in {"off", "observe", "enforce"}:
+            if mode not in STT_VERIFIER_MODES:
                 raise ValueError("Unsupported STT wake-check mode.")
             patch["wake_verifier_mode"] = mode
         if "wake_verifier_threshold" in values:
@@ -3128,8 +3130,11 @@ class TaterSatelliteManager:
         except ValueError as exc:
             request_id = int.from_bytes(data[8:12], "little") if len(data) >= 12 else 0
             if getattr(exc, "verification_failed", True):
-                await respond("wake.verify.result", {"request_id": request_id, "accepted": True,
-                    "available": False, "reason": "invalid_stream_fail_open"})
+                require_match = runtime.effective_settings().get("wake_verifier_mode") == "require_match"
+                await respond("wake.verify.result", {
+                    "request_id": request_id, "accepted": not require_match, "available": require_match,
+                    "reason": "invalid_stream_blocked" if require_match else "invalid_stream_fail_open",
+                })
             await respond("wake.capture.result", {"request_id": request_id, "ok": False, "reason": str(exc)})
             return
 
@@ -3178,7 +3183,8 @@ class TaterSatelliteManager:
         settings = runtime.effective_settings()
         mode = text(settings.get("wake_verifier_mode")).lower()
         phrase = self.wake_verifier_phrase(runtime)
-        if mode not in {"observe", "enforce"}:
+        enabled = mode in {"observe", "enforce", "require_match"}
+        if not enabled:
             result = unavailable_result(
                 data,
                 "wake_verifier_disabled_fail_open",
@@ -3204,7 +3210,7 @@ class TaterSatelliteManager:
                 await websocket.send_json(envelope("wake.verify.result", device_result))
         except (ConnectionError, RuntimeError):
             return
-        if mode not in {"observe", "enforce"}:
+        if not enabled:
             return
         runtime.record_wake_verifier_result(result)
         _LOGGER.info(

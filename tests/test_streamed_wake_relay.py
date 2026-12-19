@@ -140,6 +140,20 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(replies[1]["payload"]["ok"])
         self.assertFalse(replies[0]["payload"]["available"])
 
+    async def test_require_match_rejects_malformed_verification_audio(self):
+        f = Fixture()
+        f.runtime.effective_settings = lambda: {"wake_verifier_mode": "require_match"}
+        with patch.dict(sys.modules, f.modules):
+            await f.handle(packet()[:-1])
+        self.assertFalse(f.posts or f.verifications)
+        reply, capture = f.messages()
+        self.assertEqual(reply["type"], "wake.verify.result")
+        self.assertEqual(reply["payload"], {
+            "request_id": 99, "accepted": False, "available": True,
+            "reason": "invalid_stream_blocked",
+        })
+        self.assertFalse(capture["payload"]["ok"])
+
     async def test_unsupported_controller_capability_rejects_capture(self):
         f=Fixture();f.caps.clear()
         with patch.dict(sys.modules,f.modules):await f.handle(packet(flags=4))

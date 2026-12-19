@@ -24,7 +24,7 @@ _PCM_CHUNK_BYTES = 4096
 
 
 class WakeVerifierUnavailable(Exception):
-    """Signal that verification should safely fail open."""
+    """Signal that no reliable STT score is available."""
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
@@ -93,9 +93,22 @@ async def _async_transcribe(
 
     result = await engine.async_process_audio_stream(metadata, _pcm_stream(pcm))
     transcript = text(result.text)
-    if result.result != stt.SpeechResultState.SUCCESS or not transcript:
+    if result.result != stt.SpeechResultState.SUCCESS:
+        raise WakeVerifierUnavailable("stt_provider_failed_fail_open")
+    if not transcript:
         raise WakeVerifierUnavailable("stt_no_text_fail_open")
     return transcript, pipeline.id, pipeline.name, pipeline.stt_engine
+
+
+def _failure_decision(mode: str, reason: str) -> dict[str, Any]:
+    """Return a binding rejection when the user requires a positive match."""
+    # available describes the decision on the wire. False always lets firmware listen.
+    blocked = mode == "require_match" or reason == "wake_phrase_unknown_blocked"
+    return {
+        "accepted": not blocked,
+        "available": blocked,
+        "reason": reason.replace("_fail_open", "_blocked", 1) if blocked else reason,
+    }
 
 
 def unavailable_result(
@@ -105,20 +118,19 @@ def unavailable_result(
     phrase: str = "",
     mode: str = "off",
 ) -> dict[str, Any]:
-    """Build a fail-open response without invoking an STT provider."""
+    """Build a response without invoking an STT provider."""
     try:
         packet = parse_wake_verifier_packet(data)
     except ValueError:
         packet = {
-            "request_id": 0,
+            "request_id": int.from_bytes(data[8:12], "little") if len(data) >= 12 else 0,
             "sample_count": 0,
-            "enforce": mode == "enforce",
+            "enforce": mode in {"enforce", "require_match"},
             "pcm": b"",
         }
     return {
         "request_id": packet["request_id"],
-        "accepted": True,
-        "available": False,
+        **_failure_decision(mode, reason),
         "enforce": bool(packet["enforce"]),
         "mode": mode,
         "phrase": normalize_phrase(phrase),
@@ -131,7 +143,6 @@ def unavailable_result(
         "pipeline_id": "",
         "pipeline_name": "",
         "stt_engine": "",
-        "reason": reason,
     }
 
 
@@ -159,22 +170,15 @@ async def async_verify_packet(
 
     normalized_phrase = normalize_phrase(phrase)
     if not normalized_phrase:
-        result = unavailable_result(
+        return unavailable_result(
             data,
             (
                 "wake_phrase_unknown_blocked"
-                if mode == "enforce"
+                if mode in {"enforce", "require_match"}
                 else "wake_phrase_unknown_observed"
             ),
             mode=mode,
         )
-        if mode == "enforce":
-            # Firmware treats available=false as fail-open. Unknown configuration
-            # is different from a transient STT failure: Enabled mode must not
-            # allow an unverified wake through.
-            result["accepted"] = False
-            result["available"] = True
-        return result
 
     threshold = max(0.5, min(1.0, float(threshold)))
     timeout_ms = max(100, min(2000, int(timeout_ms)))
@@ -191,8 +195,10 @@ async def async_verify_packet(
         stt_ms = (time.perf_counter() - stt_started) * 1000
         score = transcript_match_score(transcript, normalized_phrase)
         accepted = score >= threshold
-        available = True
-        reason = "matched" if accepted else "transcript_mismatch"
+        decision = {
+            "accepted": accepted, "available": True,
+            "reason": "matched" if accepted else "transcript_mismatch",
+        }
     except TimeoutError:
         transcript = ""
         used_pipeline_id = pipeline_id or ""
@@ -200,9 +206,7 @@ async def async_verify_packet(
         engine_id = ""
         score = 0.0
         stt_ms = float(stt_budget_ms)
-        accepted = True
-        available = False
-        reason = "server_timeout_fail_open"
+        decision = _failure_decision(mode, "server_timeout_fail_open")
     except WakeVerifierUnavailable as err:
         transcript = ""
         used_pipeline_id = pipeline_id or ""
@@ -210,11 +214,9 @@ async def async_verify_packet(
         engine_id = ""
         score = 0.0
         stt_ms = (time.perf_counter() - stt_started) * 1000
-        accepted = True
-        available = False
-        reason = err.reason
+        decision = _failure_decision(mode, err.reason)
     # A custom STT provider may raise its own exception type. Wake verification
-    # must never make the satellite unusable when that provider fails.
+    # follows the same user-selected policy for these failures.
     except Exception as err:  # noqa: BLE001
         transcript = ""
         used_pipeline_id = pipeline_id or ""
@@ -222,14 +224,11 @@ async def async_verify_packet(
         engine_id = ""
         score = 0.0
         stt_ms = (time.perf_counter() - stt_started) * 1000
-        accepted = True
-        available = False
-        reason = f"verifier_error_fail_open: {type(err).__name__}"
+        decision = _failure_decision(mode, f"verifier_error_fail_open: {type(err).__name__}")
 
     return {
         "request_id": packet["request_id"],
-        "accepted": accepted,
-        "available": available,
+        **decision,
         "enforce": bool(packet["enforce"]),
         "mode": mode,
         "phrase": normalized_phrase,
@@ -245,5 +244,4 @@ async def async_verify_packet(
         "pipeline_id": used_pipeline_id,
         "pipeline_name": pipeline_name,
         "stt_engine": engine_id,
-        "reason": reason,
     }

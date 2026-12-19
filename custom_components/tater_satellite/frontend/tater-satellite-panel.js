@@ -3012,7 +3012,7 @@ class TaterSatellitePanel extends HTMLElement {
     const settings = this._data.global_settings || {};
     const roomMode = settings.room_verifier_enabled === false ? "off" : "on";
     const sttMode = settings.wake_verifier_mode || "off";
-    const labels = { on: "On", off: "Off", observe: "Observe", enforce: "On" };
+    const labels = { on: "On", off: "Off", observe: "Observe", enforce: "On", require_match: "Require match" };
     const disabled = this._loading ? "disabled" : "";
     const button = (kind, mode, text) =>
       `<button type="button" data-verifier-kind="${kind}" data-verifier-mode="${mode}" ${disabled}>${text}</button>`;
@@ -3031,7 +3031,8 @@ class TaterSatellitePanel extends HTMLElement {
             <div class="row-actions">${button("room", "on", "Turn on for all")}${button("room", "off", "Turn off for all")}</div>
           </div>
           <div class="card"><h3>STT verification</h3><div class="muted">Default for satellites · ${labels[sttMode]}</div>
-            <div class="row-actions">${button("stt", "enforce", "Turn on for all")}${button("stt", "off", "Turn off for all")}${button("stt", "observe", "Observe on all")}</div>
+            <div class="row-actions">${button("stt", "enforce", "Turn on for all")}${button("stt", "require_match", "Require match for all")}${button("stt", "observe", "Observe on all")}${button("stt", "off", "Turn off for all")}</div>
+            <small class="muted"><strong>Require match</strong> also blocks wakes if STT returns no text, fails, or times out at the bridge. If the satellite stops waiting first, it can still listen.</small>
           </div>
         </div>
         <p class="muted">Applying a mode to all clears individual overrides for that verifier.</p>
@@ -3044,7 +3045,7 @@ class TaterSatellitePanel extends HTMLElement {
             const stt = overrides.wake_verifier_mode || "inherit";
             return `<tr><th scope="row">${escapeHtml(device.name)}${device.connected ? "" : '<small class="muted">Offline</small>'}</th>
               <td>${caps.room_verifier_toggle === true ? selection(device, "room", room, roomMode, ["on", "off"]) : caps.wake_bundle_verifier_version || device.room_verifier ? "Update firmware" : "Unavailable"}</td>
-              <td>${device.wake_verifier?.supported ? selection(device, "stt", stt, sttMode, ["off", "observe", "enforce"]) : "Unavailable"}</td></tr>`;
+              <td>${device.wake_verifier?.supported ? selection(device, "stt", stt, sttMode, ["off", "observe", "enforce", "require_match"]) : "Unavailable"}</td></tr>`;
           }).join("")}
           </tbody></table></div>` : '<p class="muted">Pair a satellite to set its verifier modes.</p>'}
       </section>`;
@@ -3093,7 +3094,7 @@ class TaterSatellitePanel extends HTMLElement {
     const copy = {
       wake_verifier_threshold: ["Match threshold", "Minimum similarity to the wake phrase."],
       wake_verifier_window_ms: ["Audio window", "Amount of pre-wake audio sent to STT."],
-      wake_verifier_timeout_ms: ["Wake-check wait", "Maximum wait. Listening continues if time runs out."],
+      wake_verifier_timeout_ms: ["Wake-check wait", "How long the satellite waits for a decision before it starts listening."],
     };
     const dirty = this.isScopeDirty("verifier");
     return `<section class="card section-card" aria-labelledby="verifier-tuning">
@@ -3141,7 +3142,7 @@ class TaterSatellitePanel extends HTMLElement {
             <tbody>${devices.map((device) => this.renderVerifierDevice(device)).join("")}</tbody>
           </table>` : '<p class="muted">No STT checks recorded yet.</p>'}
           <div class="verifier-heading verifier-result-footer">
-            <small class="muted">${totals.checks} total checks · ${totals.matched} matched · ${totals.rejected} mismatched · ${totals.failOpen} without a result</small>
+            <small class="muted">${totals.checks} total checks · ${totals.matched} matched · ${totals.rejected} rejected · ${totals.failOpen} without a result</small>
             <button type="button" class="verifier-quiet" data-action="reset-verifier-stats" ${this._loading || !totals.checks ? "disabled" : ""}>Reset STT statistics</button>
           </div>
         </section>
@@ -3164,17 +3165,25 @@ class TaterSatellitePanel extends HTMLElement {
     const pipeline = verifier.pipeline || {};
     const mode = String(verifier.mode || "off");
     const hasLast = Boolean(last.reason);
-    const lastLabel = last.available === false ? "STT unavailable" : last.accepted === false ? "STT mismatch" : "Matched";
+    const blocked = String(last.reason || "").includes("_blocked");
+    const lastLabel = last.available === false ? "STT unavailable"
+      : last.reason === "stt_no_text_blocked" ? "No transcript · Rejected"
+      : last.reason === "server_timeout_blocked" ? "STT timed out · Rejected"
+      : last.reason === "wake_phrase_unknown_blocked" ? "Unknown phrase · Rejected"
+      : blocked ? "STT unavailable · Rejected"
+      : last.accepted === false ? "STT mismatch" : "Matched";
     const lastCheck = [lastLabel, Number.isFinite(last.stt_ms) ? `${last.stt_ms.toFixed(1)} ms` : ""].filter(Boolean).join(" · ");
-    const score = hasLast && last.available !== false ?
+    const score = hasLast && last.available !== false && !blocked ?
       `${Math.round(Number(last.score || 0) * 100)}% match · ${Math.round(Number(last.threshold ?? this._globalDraft?.wake_verifier_threshold ?? 0.85) * 100)}% required` : "";
     const transcript = [last.transcript ? `“${last.transcript}”` : "", score].filter(Boolean).join(" · ");
-    const modePending = mode !== "off" && verifier.applied_mode !== mode;
+    const firmwareMode = mode === "require_match" ? "enforce" : mode;
+    const modePending = mode !== "off" && verifier.applied_mode !== firmwareMode;
     const status =
       !device.connected ? "Offline"
       : !verifier.supported ? "Firmware update needed"
       : mode === "off" ? "Off"
       : modePending ? "Applying settings"
+      : mode === "require_match" ? "Require match"
       : mode === "observe" ? "Observe" : "Enforcing";
     const deviceReason = String(reported.last_reason || "");
     const deviceOutcome = reported.pending || deviceReason === "pending"
@@ -3182,19 +3191,20 @@ class TaterSatellitePanel extends HTMLElement {
       : !deviceReason ? "Not reported yet"
       : deviceReason.includes("fail_open")
         ? deviceReason.includes("timeout") ? "Timed out — listening allowed" : "Check unavailable — listening allowed"
-      : ["transcript_mismatch", "wake_phrase_unknown_blocked"].includes(deviceReason)
+      : deviceReason.includes("_blocked") ? "Wake blocked"
+      : deviceReason === "transcript_mismatch"
         ? mode === "observe" ? "Mismatch recorded — Observe mode" : "Wake blocked"
       : deviceReason === "matched" ? "Wake accepted"
       : deviceReason.replaceAll("_", " ");
     return `<tr>
       <th scope="row">
         <strong>${escapeHtml(device.name)}</strong>
-        <small class="${["Observe", "Enforcing"].includes(status) ? "verifier-status-active" : ""}">${escapeHtml(status)}</small>
+        <small class="${["Observe", "Enforcing", "Require match"].includes(status) ? "verifier-status-active" : ""}">${escapeHtml(status)}</small>
         <small>${escapeHtml(pipeline.name || "Preferred Assist pipeline")}</small>
       </th>
       <td>
         <strong>${checks} checks</strong>
-        ${checks ? `<small>${this.sttMatches(verifier)} matched · ${Number(counts.rejections || 0)} mismatched</small>` : ""}
+        ${checks ? `<small>${this.sttMatches(verifier)} matched · ${Number(counts.rejections || 0)} rejected</small>` : ""}
         ${unavailable ? `<small>${unavailable} continued without a result</small>` : ""}
       </td>
       <td>

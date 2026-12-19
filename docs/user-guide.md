@@ -666,6 +666,14 @@ Choose how the bridge handles the short recording of the wake phrase.
   empty transcripts, provider errors, and missing STT configuration fail open so
   transient service problems do not disable the satellite. An unknown custom
   wake phrase is blocked until it can be verified.
+- **Require match** only accepts a transcript that meets your **Match threshold**.
+  The bridge also rejects empty transcripts, STT errors, and bridge timeouts.
+  Pick **Require match for all** or choose **Require match** in a satellite's
+  STT menu. If the speech service is down, you may need to switch back to **On**.
+
+The satellite still starts listening if it gets no decision before its own
+timer expires. Check **Last satellite report** to distinguish a late reply
+from a rejection. Increasing **Wake-check wait** gives the bridge more time.
 
 Under **STT tuning**, use **Audio window** to choose how much recorded audio
 to check (500–2000 ms, default 1000 ms). Try 2000 ms if short clips return

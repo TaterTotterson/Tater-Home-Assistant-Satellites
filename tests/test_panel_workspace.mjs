@@ -1190,7 +1190,7 @@ test('STT mismatch and the satellite timeout outcome remain separate', () => {
   let html = panel.renderVerifierDevice(device);
   assert.match(html, /STT mismatch/);
   assert.match(html, /3 checks/);
-  assert.match(html, /0 matched · 2 mismatched/);
+  assert.match(html, /0 matched · 2 rejected/);
   assert.match(html, /1 continued without a result/);
   assert.match(html, /Last satellite report[\s\S]*Timed out — listening allowed/);
   assert.doesNotMatch(html, /Wake blocked/);
@@ -1907,6 +1907,28 @@ test('resetting STT statistics prompts for confirmation before calling the bridg
   assert.deepEqual(calls, []);
   await panel._confirmation.action();
   assert.deepEqual(calls, [['POST', 'settings/verifier', { action: 'reset_statistics' }]]);
+});
+
+test('Require match uses enforce firmware and distinguishes late decisions from blocked wakes', () => {
+  const panel = fixture();
+  panel._data.global_settings.wake_verifier_mode = "require_match";
+  const device = panel._data.devices[0];
+  device.wake_verifier = {
+    mode: 'require_match', applied_mode: 'enforce', supported: true,
+    server: { count: 1, accepted: 0, rejections: 1, fail_open: 0 },
+    last: { reason: 'stt_no_text_blocked', accepted: false, available: true, score: 0 },
+    device: { last_reason: 'stt_no_text_blocked' },
+  };
+  const html = panel.renderVerifier();
+  assert.match(html, /Require match for all/);
+  assert.match(html, /Use default \(Require match\)/);
+  assert.match(html, /value="require_match"/);
+  assert.match(html, /No transcript · Rejected/);
+  assert.match(html, /Last satellite report · Wake blocked/);
+  assert.doesNotMatch(html, /Applying settings|0% match/);
+  device.wake_verifier.last.reason = "server_timeout_blocked";
+  device.wake_verifier.device.last_reason = "satellite_timeout_fail_open";
+  assert.match(panel.renderVerifierDevice(device), /STT timed out · Rejected[\s\S]*Timed out — listening allowed/);
 });
 
 test('wake verifier controls apply to all satellites or one independently', async () => {

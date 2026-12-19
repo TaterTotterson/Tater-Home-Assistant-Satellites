@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock
 
+from test_handshake_and_wake_revision import settings
+
 COMPONENT = Path(__file__).resolve().parents[1] / "custom_components/tater_satellite"
 
 
@@ -27,6 +29,8 @@ def verifier_scope():
         "normalize_phrase",
         "transcript_match_score",
         "async_verify_packet",
+        "_failure_decision",
+        "unavailable_result",
         "_async_transcribe",
         "_pcm_stream",
     }
@@ -82,6 +86,7 @@ def settings_action(name="async_set_wake_verifier_settings", class_name="TaterSa
     )
     scope = {
         "Any": object,
+        "STT_VERIFIER_MODES": settings.STT_VERIFIER_MODES,
         "text": lambda value: str(value or "").strip(),
         "WAKE_VERIFIER_SETTING_KEYS": {
             "wake_verifier_mode",
@@ -253,6 +258,16 @@ class WakeVerificationTests(unittest.IsolatedAsyncioTestCase):
         })
         await save(manager, "room", "inherit", device_id="kitchen")
         self.assertEqual(device.record["overrides"], {"wake_verifier_mode": "observe"})
+        await save(manager, "stt", "require_match", device_id="kitchen")
+        self.assertEqual(device.record["overrides"], {"wake_verifier_mode": "require_match"})
+        await save(manager, "stt", "inherit", device_id="kitchen")
+        self.assertEqual(device.record["overrides"], {})
+        await save(manager, "stt", "require_match")
+        manager._async_set_global_setting_group.assert_awaited_once_with(
+            {"wake_verifier_mode": "require_match"}, allowed_keys={"wake_verifier_mode"},
+            label="Wake verifier", reset_override_keys={"wake_verifier_mode"},
+        )
+        manager._async_set_global_setting_group.reset_mock()
         await save(manager, "stt", "off")
         manager._async_set_global_setting_group.assert_awaited_once_with(
             {"wake_verifier_mode": "off"}, allowed_keys={"wake_verifier_mode"},
@@ -269,7 +284,21 @@ class WakeVerificationTests(unittest.IsolatedAsyncioTestCase):
         await save(manager, {"wake_verifier_timeout_ms": 1000})
         self.assertEqual(group.call_args.args[0], {"wake_verifier_timeout_ms": 1000})
 
-    async def test_empty_provider_result_keeps_allowing_listening(self):
+    def test_require_match_is_controller_policy_with_enforcing_firmware(self):
+        for global_mode, override, expected in (
+            ("require_match", {}, "require_match"),
+            ("observe", {"wake_verifier_mode": "require_match"}, "require_match"),
+            ("require_match", {"wake_verifier_mode": "off"}, "off"),
+        ):
+            merged = settings.merged_settings({"wake_verifier_mode": global_mode}, override)
+            self.assertEqual(merged["wake_verifier_mode"], expected)
+            for board in ("satellite1", "atom_echo", "crown"):
+                self.assertEqual(
+                    settings.firmware_payload(merged, board=board)["wake_verifier_mode"],
+                    "enforce" if expected == "require_match" else expected,
+                )
+
+    async def test_empty_provider_result_only_blocks_when_match_required(self):
         scope = verifier_scope()
         # Exercise the real transcription adapter, including SUCCESS with no
         # text, rather than replacing it with an assumed unavailable result.
@@ -313,6 +342,67 @@ class WakeVerificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result["accepted"])
             self.assertFalse(result["available"])
             self.assertEqual(result["reason"], "stt_no_text_fail_open")
+
+        for state, text, reason in (
+            ("success", "  ", "stt_no_text_blocked"),
+            ("error", "Hey Tater", "stt_provider_failed_blocked"),
+            ("success", "weather", "transcript_mismatch"),
+            ("success", "Hey Tater!", "matched"),
+        ):
+            engine.async_process_audio_stream.return_value = SimpleNamespace(result=state, text=text)
+            result = await scope["async_verify_packet"](
+                None, b"packet", pipeline_id="pipeline", phrase="Hey Tater", mode="require_match"
+            )
+            self.assertEqual(result["reason"], reason)
+            self.assertEqual(result["accepted"], reason == "matched")
+            self.assertTrue(result["available"])
+
+    async def test_require_match_blocks_unscored_wakes_and_respects_threshold(self):
+        scope = verifier_scope()
+        for failure, phrase, reason in (
+            (TimeoutError(), "Hey Juniper", "server_timeout_blocked"),
+            (RuntimeError(), "Hey Juniper", "verifier_error_blocked: RuntimeError"),
+            (scope["WakeVerifierUnavailable"]("pipeline_missing_fail_open"), "Hey Juniper", "pipeline_missing_blocked"),
+            (None, "", "wake_phrase_unknown_blocked"),
+        ):
+            scope["_async_transcribe"] = AsyncMock(side_effect=failure)
+            result = await scope["async_verify_packet"](
+                None, b"packet", pipeline_id=None, phrase=phrase, mode="require_match"
+            )
+            self.assertEqual(result["reason"], reason)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(result["available"])
+        scope["_async_transcribe"] = AsyncMock(return_value=("hey jennifer", "id", "name", "stt"))
+        for threshold, accepted in ((0.5, True), (0.95, False)):
+            result = await scope["async_verify_packet"](
+                None, b"packet", pipeline_id=None, phrase="Hey Juniper",
+                mode="require_match", threshold=threshold,
+            )
+            self.assertEqual(result["accepted"], accepted)
+            self.assertTrue(result["available"])
+
+    async def test_require_match_rejection_is_sent_and_recorded(self):
+        from test_wake_arbitration import load_methods
+
+        scope = verifier_scope()
+        scope["_async_transcribe"] = AsyncMock(side_effect=TimeoutError())
+        manager = load_methods(
+            "manager.py", "TaterSatelliteManager", {"_async_handle_wake_verifier_packet"},
+            text=scope["text"], async_verify_packet=scope["async_verify_packet"],
+            envelope=lambda kind, result: {"type": kind, "payload": result}, _LOGGER=Mock(),
+        )()
+        manager.hass = None
+        manager.wake_verifier_phrase = lambda _: "Hey Juniper"
+        ws = SimpleNamespace(closed=False, send_json=AsyncMock())
+        runtime = SimpleNamespace(
+            record={}, device_id="sat1", websocket=ws, send_lock=asyncio.Lock(),
+            effective_settings=lambda: {"wake_verifier_mode": "require_match"},
+            record_wake_verifier_result=Mock(),
+        )
+        await manager._async_handle_wake_verifier_packet(runtime, b"packet", ws)
+        result = ws.send_json.await_args.args[0]["payload"]
+        self.assertEqual((result["request_id"], result["accepted"], result["available"]), (1, False, True))
+        runtime.record_wake_verifier_result.assert_called_once_with(result)
 
     async def test_longer_wait_reserves_transport_time_and_preserves_mismatch_rejection(
         self,

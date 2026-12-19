@@ -355,6 +355,7 @@ WAKE_VERIFIER_SETTING_KEYS = {
     "wake_verifier_window_ms",
     "wake_verifier_timeout_ms",
 }
+STT_VERIFIER_MODES = {"off", "observe", "enforce", "require_match"}
 
 WAKE_SOUND_OPTIONS = [
     {"value": "no_sound", "label": "No sound"},
@@ -752,6 +753,7 @@ SETTINGS_SCHEMA: list[dict[str, Any]] = [
                     {"value": "off", "label": "Disabled"},
                     {"value": "observe", "label": "Observe"},
                     {"value": "enforce", "label": "Enabled"},
+                    {"value": "require_match", "label": "Require match"},
                 ],
             },
             {
@@ -1387,7 +1389,7 @@ _ALLOWED = {
     "nww_architecture": {"cnn", "gru"},
     "wake_sensitivity": {"conservative", "normal", "high"},
     "wake_environment": {"balanced", "tv_nearby", "strict", "far_field"},
-    "wake_verifier_mode": {"off", "observe", "enforce"},
+    "wake_verifier_mode": STT_VERIFIER_MODES,
     "wake_sound": {row["value"] for row in WAKE_SOUND_OPTIONS},
     "audio_output_mode": {"auto", "internal", "aux", "both"},
     "screen_night_display": {"dim", "red_clock", "off"},
@@ -1974,6 +1976,9 @@ def firmware_payload(
     payload = {
         key: value for key, value in normalized.items() if key in FIRMWARE_SETTING_KEYS
     }
+    # The bridge makes the stricter decision. Existing satellites wait in enforce mode.
+    if payload.get("wake_verifier_mode") == "require_match":
+        payload["wake_verifier_mode"] = "enforce"
     if (capabilities or {}).get("ble_continuous_scan") is not True:
         payload.pop("ble_continuous_scan", None)
     if (capabilities or {}).get("room_verifier_toggle") is not True:

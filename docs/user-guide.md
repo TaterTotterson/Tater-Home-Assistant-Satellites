@@ -17,10 +17,11 @@ For a quick start, return to the [README](../README.md).
 - [Intercom](#push-to-talk-intercom) and [Sat Chat](#sat-chat)
 - [Wake words](#configure-wake-words), [catalog models](#choose-a-catalog-microwakeword),
   [trainer linking](#link-the-wake-word-trainer), and
-  [STT wake verification](#stt-wake-verification)
+  [Wake Verifier](#wake-verifier)
 - [Wake arbitration](#wake-arbitration)
 - [Voice timers](#voice-timers)
-- [Firmware updates and recovery](#firmware-updates-and-recovery)
+- [USB Ethernet and PoE](#usb-ethernet-and-poe) and
+  [firmware updates and recovery](#firmware-updates-and-recovery)
 
 ## Installation
 
@@ -69,8 +70,8 @@ integration from **Devices & services**.
 - A Home Assistant Assist satellite entity for every paired device
 - Local wake-word activation with 16 kHz mono PCM sent into the selected Assist
   pipeline
-- Optional STT wake verification through each satellite's selected Assist
-  pipeline, with Disabled, Observe, and Enabled modes plus per-satellite results
+- On-device and speech-to-text (STT) wake verification, with separate
+  controls and results for each satellite
 - Announcements, continued conversations, timers, TTS playback, and diagnostics
 - Bridge-side wake arbitration to choose one satellite when several hear you,
   with room or whole-home scope, audio comparison, and adjustable timing
@@ -102,8 +103,8 @@ integration from **Devices & services**.
   and simultaneous Internal + AUX modes
 - Official Tater Wake Word Catalog selection with all MWW generations, OWW
   bundles from V7 onward, and NWW bundles from V8 onward
-- Custom microWakeWord TFLite uploads, schema-v1 and schema-v3 trainer wake
-  bundles, NanoWakeWord CNN/GRU selection, and custom WAV wake sounds
+- Custom microWakeWord uploads, Trainer wake bundles, NanoWakeWord CNN/GRU
+  selection, and custom WAV wake sounds
 - Secure Wake Word Trainer pairing and automatic wake-word publishing
 - Board-aware OTA updates and browser USB recovery for Voice PE, Satellite1,
   Satellite1 Beta.1/rev4.1, ReSpeaker XVF3800, ESP32-S3-BOX-3, and all Tater
@@ -111,10 +112,10 @@ integration from **Devices & services**.
 
 ## Bridge workspace
 
-The **Tater Satellites** panel groups its navigation into **Tater assistant**,
-**Your home** (Satellites, Awareness, Vision, Tater Audio, and Bluetooth), **Voice & wake** (Voice
-defaults, STT wake check, and Wake Word Trainer), and **Maintenance** (Firmware &
-recovery).
+Open **Tater Satellites** in the Home Assistant sidebar. Use **Your home** to
+manage devices and **Voice & wake** to choose a wake word, review wake checks,
+and link a trainer. Choose your assistant under **Tater assistant** and find
+firmware updates under **Maintenance**.
 
 Search satellites by name, room, or hardware, then select **Open** for focused
 device sections. Settings appear only where the satellite supports them. Shared
@@ -183,14 +184,14 @@ See the [Dashboard Studio guide](dashboard-studio.md) for details.
 
 ### Tater assistant mode
 
-The **Assistant** workspace selects who owns the complete voice turn. **Home
-Assistant** is the default and keeps the existing Assist pipeline unchanged.
-Selecting **Tater** immediately reveals its Models & speech, Home tools, and
-Hydra workspaces; selecting Home Assistant hides them again. Save the Assistant
-workspace to apply the selected pipeline to voice turns. **Tater** sends the
-satellite microphone stream through its configured speech-to-text provider,
-Hydra, Home Assistant device control, and its configured text-to-speech provider
-before returning audio to the originating satellite.
+Open **Assistant** to choose how your satellites handle requests. **Home
+Assistant** uses your existing Assist pipeline by default. Choosing **Mini-Tater**
+opens up **Models & speech**, **Home tools**, and **Hydra**. Save your choice
+to apply it to all satellites.
+
+Mini-Tater runs inside the bridge. The separate [Tater app](https://github.com/TaterTotterson/Tater)
+and [Home Assistant add-ons](https://github.com/TaterTotterson/hassio-addons-tater)
+are optional.
 
 Configure an OpenAI-compatible language model and either OpenAI-compatible or
 Wyoming STT and TTS under **Models & speech**. Image understanding defaults to
@@ -424,7 +425,7 @@ performing device and Assist setup so the satellite can save its credential
 without waiting on the rest of the connection. Existing satellites can be
 returned to setup mode
 using the physical setup-reset gesture documented in the
-[Tater Native firmware guide](https://github.com/TaterTotterson/Tater-Native-Firmware#physical-setup-reset).
+[Tater Native firmware guide](https://github.com/TaterTotterson/Tater-Native-Firmware/blob/main/docs/firmware-reference.md#reset-setup-from-the-device).
 
 ## Bluetooth through a satellite
 
@@ -443,7 +444,7 @@ attempt and is not saved. Home Assistant uses the bonded satellite as the
 device's connectable path. **Unpair** removes that satellite's bond; saved bonds
 are otherwise preserved across updates.
 
-Enable **Continuous Bluetooth scanning** in **Voice Defaults** for ongoing BLE
+Enable **Continuous Bluetooth scanning** on the **Bluetooth** page for ongoing BLE
 sensor broadcasts. A capable satellite's Voice settings can choose **Use global
 setting**, **On**, or **Off**. The default is off, and listening pauses during
 voice activity. HA integrations can consume these advertisements independently;
@@ -454,6 +455,9 @@ An active device connection keeps Bluetooth enabled; after the final link and
 discovery end, it powers down following a short idle delay. A saved bond alone
 does not enable it. Broadcast-only sensors need continuous scanning enabled.
 The proxy does not provide Bluetooth speaker audio.
+
+If several satellites appear as one scanner in Home Assistant, see the
+[scanner grouping issue](https://github.com/TaterTotterson/Tater-Home-Assistant-Satellites/issues/19).
 
 ## Display brightness and night mode
 
@@ -561,12 +565,29 @@ either satellite disconnects.
 
 ## Configure wake words
 
-Open **Tater Satellites -> Voice Defaults**. The bridge keeps one wake profile
-for every connected satellite. Choose a single-model or dual-model policy:
+Open **Tater Satellites → Voice defaults → Wake profile**. Set **Wake engine**
+to **On-device wake detection** to see the **Model source** menu.
 
-- **MWW** uses the same microWakeWord selection on every satellite. Choose
-  built-in Hey Tater, a catalog model, an uploaded model, or a custom package
-  URL.
+- **Built-in Hey Tater** works without a separate model download from a trainer.
+- **Wake Word Catalog** lets you choose a ready-made phrase.
+- **Custom JSON URL** accepts a Trainer wake bundle or an ESPHome microWakeWord
+  manifest. Paste the URL and select **Check model**. For GitHub files, you can
+  use the raw JSON URL.
+- **Upload a microWakeWord model** lets Home Assistant host a local `.tflite`
+  file of up to 512 KiB. Select **Upload**, choose the file, and enter the wake
+  phrase as its name. The bridge uses this name for the optional STT check.
+  A single file provides wake detection only.
+
+The picker shows which detectors are available and whether the model includes
+a boundary or verifier. A boundary helps keep the first word of your command
+when you speak immediately after the wake phrase. A verifier helps reject false
+wakes. To use these features with a trained phrase, choose the Trainer's
+`.wake-bundle.json` URL.
+
+Choose a detector and select **Save and update all satellites**. The bridge
+shares one wake profile across your satellites.
+
+- **MWW** uses microWakeWord on every satellite.
 - **OWW** uses openWakeWord alone on capable satellites. ESP32
   and other MWW-only satellites automatically use the matching microWakeWord
   half of the same profile.
@@ -576,29 +597,17 @@ for every connected satellite. Choose a single-model or dual-model policy:
   before a capable satellite opens the microphone. MWW-only firmware keeps the
   matching MWW half.
 
-For custom companion or dual detection, select the canonical
-`.wake-bundle.json` produced by a Tater Wake Word Trainer. Home Assistant
-supports schema-v1 through schema-v4 bundles, including V9 catalog bundles that
-can contain MWW, OWW, NWW CNN, NWW GRU, and the detector-independent wake-end
-model together. The bridge validates the selected engines and every schema-v4
-boundary artifact field, reads the trainer-tested threshold/window/patience
-values, and sends only the models each satellite can run. Schema-v4 bundle
-revisions cover the complete package so boundary-only retraining refreshes the
-cached Echo package even when the detector weights have not changed.
+Leave tuning overrides off to use the values from the bundle. You can adjust
+sensitivity and **TV Nearby** for each room separately.
 
-Model-specific override cards appear for the engines active in the selected
-policy. With an override disabled, the trainer bundle values remain in effect.
-For schema-v4 bundles, the same section shows the included boundary model,
-threshold, and size as read-only information. Wake sensitivity and
-environment—including **TV Nearby**—remain per-satellite room settings.
+On the [original M5Stack Atom Echo](https://github.com/TaterTotterson/Tater-Native-Firmware/blob/main/main/boards/atom_echo/README.md#controls),
+open the device's **Voice Activation** settings to choose wake word,
+push-to-talk, or both. Hold the button to speak and release it to send.
 
 ## Choose a catalog microWakeWord
 
-While using MWW, set **Wake word** to **Tater Wake Word Catalog** and choose any
-versioned model. Companion modes offer only compatible bundles: OWW starts at
-V7, NWW starts at V8, and V9 adds the schema-v4 wake boundary. Home Assistant
-validates that the selected package belongs to the official catalog before
-sending it to satellites.
+Set **Model source** to **Wake Word Catalog** and choose a **Catalog model**.
+Check which detectors and optional models are included before saving.
 
 The catalog is fetched asynchronously and cached for ten minutes. If a refresh
 temporarily fails, the bridge keeps the last successfully loaded list. You can
@@ -630,31 +639,41 @@ mode for the shared profile, clears conflicting per-satellite wake overrides,
 and pushes the new model to every connected satellite. Select a matching wake
 bundle afterward if you want to switch the shared profile back to Dual mode.
 
-## STT wake verification
+## Wake Verifier
 
-The **STT Wake Check** tab can send the short wake-word clip to the STT engine
-already selected in each satellite's Assist pipeline:
+Open **Tater Satellites → Wake Verifier** to reduce false wakes. Choose a
+default for all satellites or change one satellite's settings in its row.
+Applying a mode to all clears individual overrides for that check.
 
-- **Disabled** performs no STT check.
+**On-device verification** checks a detected wake on the satellite. It is on
+by default when the firmware and wake model support it. Look for **Enforcing**
+in the results to confirm it is running. If you see **Off**, check the setting
+and whether the wake profile includes a verifier.
+
+**STT verification** uses speech-to-text from the satellite's Assist pipeline.
+It works on the original Atom Echo and with models that lack a local verifier.
+Running both checks can add delay. If on-device verification is working well,
+leave STT off.
+
+### STT wake verification
+
+Choose how the bridge handles the short recording of the wake phrase.
+
+- **Off** skips the STT check.
 - **Observe** transcribes and scores the wake clip but never delays or blocks
   listening. Use this first to review accuracy and latency.
-- **Enabled** opens listening only when the transcript matches. STT timeouts,
+- **On** checks the transcript before listening. STT timeouts,
   empty transcripts, provider errors, and missing STT configuration fail open so
   transient service problems do not disable the satellite. An unknown custom
   wake phrase is blocked until it can be verified.
 
-**Verification audio window** selects 500–2000 ms of buffered audio leading up
-to wake detection. The default stays at 1000 ms. Try 2000 ms if an STT provider
-returns empty text for short clips. This uses audio already in the satellite's
-buffer; it does not wait for more audio to be recorded. Longer clips may take
-more time to upload or transcribe.
+Under **STT tuning**, use **Audio window** to choose how much recorded audio
+to check (500–2000 ms, default 1000 ms). Try 2000 ms if short clips return
+empty transcripts. The original Atom Echo uses a fixed 1500 ms clip.
 
-**Wait for wake check** separately adjusts the live satellite timeout from 500 to
-2000 ms. Try 1000 ms if short waits expire while the audio clip or result is
-still in transit. Apply the setting to send it to connected satellites; no
-firmware installation is needed. Replies are acted on immediately, without
-waiting for the slider's full duration. The bridge reserves part of that wait
-for audio upload and result delivery rather than using it all for STT.
+**Wake-check wait** sets the maximum time for a result (500–2000 ms). Try
+1000 ms if the default 500 ms often times out. The satellite acts as soon as
+the result arrives. Select **Save STT tuning** to apply changes.
 
 The page separates the **STT match/mismatch** from the **last satellite report**.
 For example, STT can report a mismatch after a satellite has already timed out
@@ -734,8 +753,9 @@ active. Older firmware may not report every field. Echo Wi-Fi rescue and wired
 recovery remain distinct states. Offline devices do not retain live link or IP
 indicators from their last connection.
 
-For adapter alternatives, 5 V power limits, Echo power differences, and recovery,
-see [USB Ethernet and PoE in the README](../README.md#usb-ethernet-and-poe).
+For adapter compatibility, power requirements, and recovery, follow the
+[Native USB Ethernet guide](https://github.com/TaterTotterson/Tater-Native-Firmware/blob/main/docs/usb-ethernet.md)
+or the [Echo adapter guide](https://github.com/TaterTotterson/Tater-Echo-Firmware/blob/main/docs/usb-ethernet-platforms.md).
 
 ## Firmware updates and recovery
 
